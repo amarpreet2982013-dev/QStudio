@@ -16,6 +16,7 @@ const { circuitModelToIR } = require("../dist/backend/src/compiler/CircuitGenera
 const { OpenQasm2Parser } = require("../dist/backend/src/languages/openqasm2/OpenQasm2Parser");
 const { OpenQasm3Parser } = require("../dist/backend/src/languages/openqasm3/OpenQasm3Parser");
 const { QSharpParser } = require("../dist/backend/src/languages/qsharp/QSharpParser");
+const { OpenAICompatibleProvider } = require("../dist/ai/OpenAICompatibleProvider");
 
 test.after(() => {
     defaultFrameworkBridge.shutdownWorker();
@@ -456,6 +457,63 @@ test("QuantumDebugger continues to reject dynamic-circuit trajectories", () => {
     }), /does not yet support dynamic-circuit trajectories/);
 });
 
+test("OpenAI-compatible provider handles mock success, consent, timeout, and malformed responses", async () => {
+    const successFetch = async (url, options) => {
+        assert.equal(url, "https://provider.example/v1/chat/completions");
+        assert.equal(options.headers.Authorization, "Bearer test-secret");
+        assert.equal(options.headers["Content-Type"], "application/json");
+        return {
+            ok: true,
+            headers: new Headers(),
+            text: async () => JSON.stringify({ choices: [{ message: { content: "mock completion" } }] }),
+        };
+    };
+    const provider = new OpenAICompatibleProvider({
+        baseUrl: "https://provider.example/v1",
+        apiKey: "test-secret",
+        model: "test-model",
+        timeoutMs: 100,
+        consentResolver: async () => true,
+        fetchImpl: successFetch,
+    });
+    assert.equal(await provider.complete({ prompt: "Explain", context: "H(q[0]);" }), "mock completion");
+
+    let consentSeen = false;
+    const denied = new OpenAICompatibleProvider({
+        baseUrl: "https://provider.example/v1",
+        apiKey: "test-secret",
+        model: "test-model",
+        consentResolver: async () => { consentSeen = true; return false; },
+        fetchImpl: async () => { throw new Error("fetch must not run"); },
+    });
+    await assert.rejects(() => denied.complete({ prompt: "Explain", context: "code" }), /declined sending code/);
+    assert.equal(consentSeen, true);
+
+    const missing = new OpenAICompatibleProvider({ fetchImpl: async () => null });
+    await assert.rejects(() => missing.complete({ prompt: "Explain", context: "code" }), /AI is not configured/);
+
+    const malformed = new OpenAICompatibleProvider({
+        baseUrl: "http://localhost:1234/v1",
+        apiKey: "test-secret",
+        model: "test-model",
+        fetchImpl: async () => ({ ok: true, headers: new Headers(), text: async () => "not-json" }),
+    });
+    await assert.rejects(() => malformed.complete({ prompt: "Explain", context: "code" }), /invalid JSON/i);
+
+    const timeoutProvider = new OpenAICompatibleProvider({
+        baseUrl: "http://localhost:1234/v1",
+        apiKey: "test-secret",
+        model: "test-model",
+        timeoutMs: 5,
+        fetchImpl: async (_url, options) => {
+            await new Promise((resolve, reject) => {
+                const timer = setTimeout(resolve, 50);
+                options.signal.addEventListener("abort", () => { clearTimeout(timer); reject(new DOMException("Aborted", "AbortError")); });
+            });
+        },
+    });
+    await assert.rejects(() => timeoutProvider.complete({ prompt: "Explain", context: "code" }), /timed out/);
+});
 
 test("Legacy TensorFlowQuantumAdapter remains backward-compatible", async () => {
     const docs = tfqAdapter.getDocumentation();

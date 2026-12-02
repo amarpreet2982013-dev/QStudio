@@ -49,6 +49,7 @@ function validateAiEndpoint(rawUrl) {
 class OpenAICompatibleProvider {
     config;
     consentResolver;
+    fetchImpl;
     consentedEndpoints = new Set();
     constructor(configuration = {}) {
         this.config = {
@@ -58,6 +59,7 @@ class OpenAICompatibleProvider {
             timeoutMs: configuration.timeoutMs ?? exports.DEFAULT_AI_TIMEOUT_MS,
         };
         this.consentResolver = configuration.consentResolver;
+        this.fetchImpl = configuration.fetchImpl ?? globalThis.fetch;
     }
     getEndpointInfo() {
         const rawUrl = this.config.baseUrl;
@@ -99,12 +101,12 @@ class OpenAICompatibleProvider {
         const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
         let response;
         try {
-            response = await fetch(requestUrl, {
+            response = await this.fetchImpl(requestUrl, {
                 method: "POST",
                 headers: {
                     "Content-Type": "application/json",
                     Authorization: `Bearer ${apiKey}`,
-                },
+           },
                 body: JSON.stringify({
                     model,
                     messages: [
