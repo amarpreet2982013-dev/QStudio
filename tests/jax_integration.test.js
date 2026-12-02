@@ -14,6 +14,10 @@ const { QuantumDebugger } = require("../dist/simulator/QuantumDebugger");
 const { SilqCompiler } = require("../dist/backend/src/compiler/SilqCompiler");
 const { circuitModelToIR } = require("../dist/backend/src/compiler/CircuitGenerator");
 
+test.after(() => {
+    defaultFrameworkBridge.shutdownWorker();
+});
+
 test("QuantumFrameworkBridge.probe detects JAX Quantum and Python runtime", async () => {
     const probe = await defaultFrameworkBridge.probe();
     assert.equal(probe.python.available, true);
@@ -49,6 +53,30 @@ test("JaxQuantumAdapter.simulate matches native StateVectorSimulator on Bell sta
             `Probability mismatch at ${bitstr}: ${nativeProb} vs ${jaxRes.probabilities[i]}`
         );
     }
+});
+
+test("native simulator returns analytically correct normalized Bell amplitudes", async () => {
+    const bellCircuit = {
+        name: "Bell State",
+        qubits: 2,
+        operations: [
+            { gate: "H", targets: [0] },
+            { gate: "CX", targets: [0, 1] },
+        ],
+    };
+    const result = await new StateVectorSimulator().runIR(circuitModelToIR(bellCircuit), 1);
+    const expectedAmplitude = 1 / Math.sqrt(2);
+    const amplitudes = Object.fromEntries(
+        result.amplitudes.map(({ basis, real, imag }) => [basis, { real, imag }])
+    );
+
+    assert.ok(Math.abs(amplitudes["00"].real - expectedAmplitude) < 1e-12);
+    assert.ok(Math.abs(amplitudes["00"].imag) < 1e-12);
+    assert.ok(Math.abs(amplitudes["11"].real - expectedAmplitude) < 1e-12);
+    assert.ok(Math.abs(amplitudes["11"].imag) < 1e-12);
+    assert.ok(Math.abs(amplitudes["01"].real) < 1e-12);
+    assert.ok(Math.abs(amplitudes["10"].real) < 1e-12);
+    assert.ok(Math.abs(result.amplitudes.reduce((norm, amplitude) => norm + amplitude.probability, 0) - 1) < 1e-12);
 });
 
 test("JaxQuantumAdapter.simulate supports mid-circuit RESET trajectory", async () => {

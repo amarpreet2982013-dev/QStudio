@@ -55,6 +55,15 @@ export const PRESET_CIRCUITS = {
   },
 };
 
+function escapeSvgText(value) {
+  return String(value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+}
+
 export function renderCircuitSvg(circuit) {
   const qubits = Math.max(1, Number(circuit?.qubits || 1));
   const ops = Array.isArray(circuit?.operations) ? circuit.operations : [];
@@ -99,7 +108,7 @@ export function renderCircuitSvg(circuit) {
     const isNonUnitary = gate === "RESET" || gate === "MEASURE" || gate === "M";
     const fill = isNonUnitary ? "#2d1b24" : "#1f3a5f";
     const stroke = isNonUnitary ? "#f778ba" : "#58a6ff";
-    const label = op.paramIndex !== undefined ? `${gate}(θ${op.paramIndex})` : gate;
+    const label = escapeSvgText(op.paramIndex !== undefined ? `${gate}(θ${op.paramIndex})` : gate);
     lines.push(`<rect x="${x - 22}" y="${y - 13}" width="44" height="26" rx="4" fill="${fill}" stroke="${stroke}" stroke-width="1.4" />`);
     lines.push(`<text x="${x}" y="${y + 4}" text-anchor="middle" fill="#e6edf3" font-size="10" font-family="monospace">${label}</text>`);
   });

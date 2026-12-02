@@ -80,6 +80,16 @@ test("SVG renderers produce valid circuit, Bloch sphere, and sweep SVGs", () => 
   assert.ok(sweepSvg.includes("<polyline") && sweepSvg.includes("points="));
 });
 
+test("circuit SVG escapes untrusted gate labels", () => {
+  const svg = renderCircuitSvg({
+    qubits: 1,
+    operations: [{ gate: "</text><script>alert(1)</script><text>", targets: [0] }],
+  });
+
+  assert.ok(svg.toLowerCase().includes("&lt;script&gt;alert(1)&lt;/script&gt;"));
+  assert.equal(/<script/i.test(svg), false);
+});
+
 test("mountJaxStudio executes live JAX simulation, gradient, and vmap sweep via persistent worker", async () => {
   const restoreDom = createMockDom();
   const bridge = new QuantumFrameworkBridge({ useWorker: true });
