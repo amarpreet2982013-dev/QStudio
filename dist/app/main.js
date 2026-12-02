@@ -16,6 +16,34 @@ const StateVectorSimulator_1 = require("../simulator/StateVectorSimulator");
 let windowRef;
 const isDev = !electron_1.app.isPackaged;
 const nativeSimulator = new StateVectorSimulator_1.StateVectorSimulator();
+// AI provider is a module-level singleton so that the user consent cache
+// (consentedEndpoints) persists for the lifetime of the application window.
+// Creating a new provider per IPC call reset the consent on every invocation.
+let _aiProviderSingleton = null;
+function getAIProvider() {
+    if (!_aiProviderSingleton) {
+        _aiProviderSingleton = new OpenAICompatibleProvider_1.OpenAICompatibleProvider({
+            consentResolver: async (disclosure) => {
+                if (!windowRef) return false;
+                const response = await electron_1.dialog.showMessageBox(windowRef, {
+                    type: "question",
+                    buttons: ["Allow", "Deny"],
+                    defaultId: 0,
+                    cancelId: 1,
+                    title: "External AI Service Consent",
+                    message: "Transmit source code and request context to external AI provider?",
+                    detail: `QStudio is preparing to send your active source code and any included request text to an external service:\n\nEndpoint: ${disclosure.endpoint}\nModel: ${disclosure.model}\n\nDo you authorize this transmission?`,
+                });
+                return response.response === 0;
+            },
+        });
+    }
+    return _aiProviderSingleton;
+}
+// Reset the AI singleton if the user changes environment config at runtime
+function resetAIProvider() {
+    _aiProviderSingleton = null;
+}
 const MAX_SIMULATION_QUBITS = 12;
 const MAX_SIMULATION_OPERATIONS = 10_000;
 const MAX_SIMULATION_SHOTS = 100_000;
@@ -144,7 +172,7 @@ async function createWindow() {
         height: 900,
         minWidth: 1024,
         minHeight: 680,
-        title: "Silq Studio",
+        title: "QStudio",
         backgroundColor: "#10131a",
         webPreferences: {
             preload: node_path_1.default.join(__dirname, "preload.js"),
@@ -246,27 +274,7 @@ electron_1.app.whenReady().then(async () => {
         if (typeof action !== "string" || typeof source !== "string") {
             throw new Error("Invalid arguments for AI completion.");
         }
-        const provider = new OpenAICompatibleProvider_1.OpenAICompatibleProvider({
-            consentResolver: async (disclosure) => {
-                if (!windowRef)
-                    return false;
-                const response = await electron_1.dialog.showMessageBox(windowRef, {
-                    type: "question",
-                    buttons: ["Allow", "Deny"],
-                    defaultId: 0,
-                    cancelId: 1,
-                    title: "External AI Service Consent",
-                    message: action === "explain-execution"
-                        ? "Transmit the selected source line and simulator trace data to an external AI provider?"
-                        : "Transmit source code and request context to external AI provider?",
-                    detail: action === "explain-execution"
-                        ? `QStudio is preparing to send structured data for the selected step, including its source line, compiled operation, actual simulator state vector, probabilities, and your question. The full source file is not included.\n\nEndpoint: ${disclosure.endpoint}\nModel: ${disclosure.model}\n\nDo you authorize this transmission?`
-                        : `QStudio is preparing to send your active source code and any included request text to an external service:\n\nEndpoint: ${disclosure.endpoint}\nModel: ${disclosure.model}\n\nDo you authorize this transmission?`,
-                });
-                return response.response === 0;
-            },
-        });
-        return new AIService_1.AIService(provider).execute(action, source, diagnostics);
+        return new AIService_1.AIService(getAIProvider()).execute(action, source, diagnostics);
     });
     // Quantum Framework Integrations IPC Channels
     electron_1.ipcMain.handle("frameworks:probe", async (event) => {

@@ -10,8 +10,16 @@ exports.SUPPORTED_STATE_VECTOR_OPCODES = [
     "z",
     "s",
     "t",
+    "sdg",
+    "tdg",
+    "rx",
+    "ry",
+    "rz",
+    "u1",
+    "u3",
     "cx",
     "cz",
+    "ccx",
     "swap",
     "measure",
     "reset",
@@ -398,7 +406,8 @@ class StateVectorSimulator {
         return lastIndex.toString(2).padStart(this.qubits, "0");
     }
     apply(operation) {
-        const [a, b] = operation.targets;
+        const [a, b, c] = operation.targets;
+        const params = operation.params ?? [];
         switch (operation.opcode) {
             case "h":
                 this.single(a, [Math.SQRT1_2, 0], [Math.SQRT1_2, 0], [Math.SQRT1_2, 0], [-Math.SQRT1_2, 0]);
@@ -415,14 +424,74 @@ class StateVectorSimulator {
             case "s":
                 this.single(a, [1, 0], [0, 0], [0, 0], [0, 1]);
                 break;
+            case "sdg":
+                // S† gate: phase of -i on |1⟩
+                this.single(a, [1, 0], [0, 0], [0, 0], [0, -1]);
+                break;
             case "t":
                 this.single(a, [1, 0], [0, 0], [0, 0], [Math.SQRT1_2, Math.SQRT1_2]);
                 break;
+            case "tdg":
+                // T† gate: phase of e^{-iπ/4} on |1⟩
+                this.single(a, [1, 0], [0, 0], [0, 0], [Math.SQRT1_2, -Math.SQRT1_2]);
+                break;
+            case "rx": {
+                // Rx(θ) = [[cos(θ/2), -i·sin(θ/2)], [-i·sin(θ/2), cos(θ/2)]]
+                const theta = params[0] ?? 0;
+                const c2 = Math.cos(theta / 2);
+                const s2 = Math.sin(theta / 2);
+                this.single(a, [c2, 0], [0, -s2], [0, -s2], [c2, 0]);
+                break;
+            }
+            case "ry": {
+                // Ry(θ) = [[cos(θ/2), -sin(θ/2)], [sin(θ/2), cos(θ/2)]]
+                const theta = params[0] ?? 0;
+                const c2 = Math.cos(theta / 2);
+                const s2 = Math.sin(theta / 2);
+                this.single(a, [c2, 0], [-s2, 0], [s2, 0], [c2, 0]);
+                break;
+            }
+            case "rz": {
+                // Rz(θ) = [[e^{-iθ/2}, 0], [0, e^{iθ/2}]]
+                const theta = params[0] ?? 0;
+                const ch = Math.cos(theta / 2);
+                const sh = Math.sin(theta / 2);
+                this.single(a, [ch, -sh], [0, 0], [0, 0], [ch, sh]);
+                break;
+            }
+            case "u1": {
+                // U1(λ) = [[1, 0], [0, e^{iλ}]] — phase gate
+                const lambda = params[0] ?? 0;
+                this.single(a, [1, 0], [0, 0], [0, 0], [Math.cos(lambda), Math.sin(lambda)]);
+                break;
+            }
+            case "u3": {
+                // U3(θ, φ, λ) general single-qubit gate
+                const theta = params[0] ?? 0;
+                const phi = params[1] ?? 0;
+                const lambda = params[2] ?? 0;
+                const c2 = Math.cos(theta / 2);
+                const s2 = Math.sin(theta / 2);
+                const m00 = [c2, 0];
+                const m01 = [-s2 * Math.cos(lambda), -s2 * Math.sin(lambda)];
+                const m10 = [s2 * Math.cos(phi), s2 * Math.sin(phi)];
+                const m11 = [c2 * Math.cos(phi + lambda), c2 * Math.sin(phi + lambda)];
+                this.single(a, m00, m01, m10, m11);
+                break;
+            }
             case "cx":
                 this.controlledX(operation.controls[0] ?? a, operation.targets[operation.controls.length ? 0 : 1] ?? b);
                 break;
             case "cz":
                 this.controlledZ(operation.controls[0] ?? a, operation.targets[operation.controls.length ? 0 : 1] ?? b);
+                break;
+            case "ccx":
+                // Toffoli gate: CCX(control0, control1, target)
+                this.toffoli(
+                    operation.controls[0] ?? a,
+                    operation.controls[1] ?? (operation.targets[1] ?? b),
+                    operation.controls.length >= 2 ? operation.targets[0] : (operation.targets[2] ?? c)
+                );
                 break;
             case "swap":
                 this.swap(a, b);
@@ -476,6 +545,27 @@ class StateVectorSimulator {
             if ((i & (1 << control)) && (i & (1 << target))) {
                 this.real[i] *= -1;
                 this.imaginary[i] *= -1;
+            }
+        }
+    }
+    /**
+     * Toffoli gate (CCX): flips target iff both control0 and control1 are |1⟩.
+     * This is equivalent to a doubly-controlled X gate.
+     */
+    toffoli(control0, control1, target) {
+        this.assertQubit(control0);
+        this.assertQubit(control1);
+        this.assertQubit(target);
+        if (control0 === control1 || control0 === target || control1 === target)
+            throw new Error("Toffoli (CCX) requires three distinct qubit indices.");
+        const c0bit = 1 << control0;
+        const c1bit = 1 << control1;
+        const tbit = 1 << target;
+        for (let i = 0; i < this.real.length; i++) {
+            if ((i & c0bit) && (i & c1bit) && !(i & tbit)) {
+                const pair = i | tbit;
+                [this.real[i], this.real[pair]] = [this.real[pair], this.real[i]];
+                [this.imaginary[i], this.imaginary[pair]] = [this.imaginary[pair], this.imaginary[i]];
             }
         }
     }
@@ -592,7 +682,13 @@ class StateVectorSimulator {
                     y += 2 * (this.real[i] * this.imaginary[pair] - this.imaginary[i] * this.real[pair]);
                 }
             }
-            return { qubit, zero: 1 - one, one, bloch: { x, y, z: 1 - 2 * one } };
+            // Clamp floating-point residuals below threshold to exact zero.
+            // Without this, Bloch z for H|0⟩ shows ~-2.22e-16 instead of 0.
+            const EPS = 1e-14;
+            const bx = Math.abs(x) < EPS ? 0 : x;
+            const by = Math.abs(y) < EPS ? 0 : y;
+            const bz = Math.abs(1 - 2 * one) < EPS ? 0 : (1 - 2 * one);
+            return { qubit, zero: 1 - one, one, bloch: { x: bx, y: by, z: bz } };
         });
     }
     amplitudes() {

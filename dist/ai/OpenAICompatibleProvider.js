@@ -52,9 +52,9 @@ class OpenAICompatibleProvider {
     consentedEndpoints = new Set();
     constructor(configuration = {}) {
         this.config = {
-            baseUrl: configuration.baseUrl ?? process.env.SILQ_AI_BASE_URL,
-            apiKey: configuration.apiKey ?? process.env.SILQ_AI_API_KEY,
-            model: configuration.model ?? process.env.SILQ_AI_MODEL,
+            baseUrl: configuration.baseUrl ?? process.env.QSTUDIO_AI_BASE_URL ?? process.env.SILQ_AI_BASE_URL,
+            apiKey: configuration.apiKey ?? process.env.QSTUDIO_AI_API_KEY ?? process.env.SILQ_AI_API_KEY,
+            model: configuration.model ?? process.env.QSTUDIO_AI_MODEL ?? process.env.SILQ_AI_MODEL,
             timeoutMs: configuration.timeoutMs ?? exports.DEFAULT_AI_TIMEOUT_MS,
         };
         this.consentResolver = configuration.consentResolver;
@@ -62,7 +62,7 @@ class OpenAICompatibleProvider {
     getEndpointInfo() {
         const rawUrl = this.config.baseUrl;
         if (!rawUrl) {
-            throw new Error("AI is not configured. Set SILQ_AI_BASE_URL in the environment.");
+            throw new Error("AI is not configured. Set QSTUDIO_AI_BASE_URL in the environment (or the legacy SILQ_AI_BASE_URL).");
         }
         return validateAiEndpoint(rawUrl);
     }
@@ -75,7 +75,7 @@ class OpenAICompatibleProvider {
     async complete(request) {
         const { baseUrl, apiKey, model, timeoutMs } = this.config;
         if (!baseUrl || !apiKey || !model) {
-            throw new Error("AI is not configured. Set SILQ_AI_BASE_URL, SILQ_AI_API_KEY, and SILQ_AI_MODEL in the desktop process environment.");
+            throw new Error("AI is not configured. Set QSTUDIO_AI_BASE_URL, QSTUDIO_AI_API_KEY, and QSTUDIO_AI_MODEL in the desktop process environment.");
         }
         const endpointInfo = validateAiEndpoint(baseUrl);
         const targetEndpoint = endpointInfo.sanitizedEndpoint;
