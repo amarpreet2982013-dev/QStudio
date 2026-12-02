@@ -71,12 +71,15 @@ class StateVectorSimulator {
     }
     static createMulberry32(seed) {
         let s = seed >>> 0;
-        return () => {
+        const random = () => {
             s = (s + 0x6d2b79f5) >>> 0;
             let t = Math.imul(s ^ (s >>> 15), 1 | s);
             t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
             return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
         };
+        random.getState = () => s;
+        random.setState = (state) => { s = state >>> 0; };
+        return random;
     }
     async compile(source, languageId) {
         if (languageId && this.registry.has(languageId)) {
@@ -159,6 +162,57 @@ class StateVectorSimulator {
     }
     async stop() {
         this.cancelled = true;
+    }
+    captureExecutionState(shots = 1) {
+        if (!Number.isInteger(shots) || shots < 0 || shots > this.maxShots) {
+            throw new Error(`Invalid snapshot shot count: must be an integer between 0 and ${this.maxShots}.`);
+        }
+        const probabilities = this.probabilities();
+        const result = {
+            shots,
+            counts: this.sampleWith(probabilities, shots, this.samplingRng),
+            probabilities,
+            executionMode: "unitary",
+            stateVectorAvailable: true,
+            probabilitiesAreEmpirical: false,
+            stateVector: this.stateVector(),
+            registers: this.registers(),
+            amplitudes: this.amplitudes(),
+            elapsedMs: 0,
+        };
+        return {
+            checkpoint: {
+                qubits: this.qubits,
+                real: Array.from(this.real),
+                imaginary: Array.from(this.imaginary),
+                rngState: this.rng.getState?.(),
+                samplingRngState: this.samplingRng.getState?.(),
+            },
+            result,
+        };
+    }
+    restoreExecutionState(checkpoint) {
+        if (!checkpoint ||
+            !Number.isInteger(checkpoint.qubits) ||
+            !Array.isArray(checkpoint.real) ||
+            !Array.isArray(checkpoint.imaginary) ||
+            checkpoint.real.length !== checkpoint.imaginary.length ||
+            checkpoint.real.length !== 1 << checkpoint.qubits) {
+            throw new Error("Invalid simulator execution checkpoint.");
+        }
+        this.qubits = checkpoint.qubits;
+        this.real = Float64Array.from(checkpoint.real);
+        this.imaginary = Float64Array.from(checkpoint.imaginary);
+        if (checkpoint.rngState !== undefined) {
+            if (!this.rng.setState)
+                throw new Error("The simulator random generator cannot restore checkpoints.");
+            this.rng.setState(checkpoint.rngState);
+        }
+        if (checkpoint.samplingRngState !== undefined) {
+            if (!this.samplingRng.setState)
+                throw new Error("The simulator sampling generator cannot restore checkpoints.");
+            this.samplingRng.setState(checkpoint.samplingRngState);
+        }
     }
     initialize(qubits) {
         this.qubits = qubits;
@@ -636,6 +690,9 @@ class StateVectorSimulator {
         return result;
     }
     sample(probabilities, shots) {
+        return this.sampleWith(probabilities, shots, this.rng);
+    }
+    sampleWith(probabilities, shots, random) {
         const rows = Object.entries(probabilities);
         const counts = {};
         if (rows.length === 0 || shots <= 0)
@@ -648,7 +705,7 @@ class StateVectorSimulator {
             cdf.push([rows[i][0], i === rows.length - 1 ? 1.0 : cumulative]);
         }
         for (let shot = 0; shot < shots; shot++) {
-            const r = this.rng();
+            const r = random();
             for (const [state, threshold] of cdf) {
                 if (r <= threshold) {
                     counts[state] = (counts[state] ?? 0) + 1;

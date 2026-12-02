@@ -63,6 +63,9 @@ const GATE_OPCODES = {
     cnot: "cx",
     cx: "cx",
     cz: "cz",
+    rx: "rx",
+    ry: "ry",
+    rz: "rz",
     swap: "swap",
     m: "measure",
     reset: "reset",
@@ -164,6 +167,7 @@ class QSharpParser {
         const body = [];
         const symbols = new Map();
         const operations = [];
+        const qubitOffsets = new Map();
         let totalQubits = 0;
         const firstToken = tokens[0] ?? { start: 0, end: 0, line: 1, column: 1 };
         const lastToken = tokens[tokens.length - 1] ?? firstToken;
@@ -244,7 +248,8 @@ class QSharpParser {
                     });
                 }
                 else {
-                    symbols.set(regName.value, { kind: "qubit", size, range: nodeRange, references: [] });
+                    qubitOffsets.set(regName.value, totalQubits);
+                    symbols.set(regName.value, { kind: "qubit", size, range: nodeRange, baseOffset: totalQubits, references: [] });
                     totalQubits += size;
                 }
                 const qNode = {
@@ -318,15 +323,19 @@ class QSharpParser {
                 this.consumeUntil(tokens, ";");
                 const nodeRange = this.range(start, this.previous(tokens));
                 const symbol = symbols.get(regToken.value);
-                body.push({
-                    kind: "Gate",
-                    gate: "resetall",
-                    targets: symbol && symbol.size
-                        ? Array.from({ length: symbol.size }, (_, idx) => ({ name: regToken.value, index: idx, range: nodeRange }))
-                        : [],
-                    controls: [],
-                    range: nodeRange,
-                });
+                if (symbol && symbol.size) {
+                    for (let idx = 0; idx < symbol.size; idx++) {
+                        const absoluteIndex = (symbol.baseOffset ?? 0) + idx;
+                        body.push({
+                            kind: "Gate",
+                            gate: "reset",
+                            targets: [{ name: regToken.value, index: absoluteIndex, range: nodeRange }],
+                            controls: [],
+                            range: nodeRange,
+                        });
+                        operations.push({ opcode: "reset", targets: [absoluteIndex], controls: [], source: nodeRange });
+                    }
+                }
                 continue;
             }
             // Gates: H(q[0]); CNOT(q[0], q[1]); Reset(q[0]); M(q[0]);
@@ -482,7 +491,7 @@ class QSharpParser {
                 range,
             });
         }
-        return { name: start.value, index, range };
+        return { name: start.value, index: (symbol.baseOffset ?? 0) + index, range };
     }
     consumeNamespaceOrDotted(tokens) {
         while (!this.at(tokens, "eof") && !this.at(tokens, "{") && !this.at(tokens, ";")) {

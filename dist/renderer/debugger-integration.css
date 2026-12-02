@@ -1,0 +1,188 @@
+.qstudio-debugger-root {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+  color: var(--vscode-foreground, #e6edf3);
+  font: 12px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+.debugger-integration-header,
+.debugger-integration-header > div,
+.debugger-integration-controls,
+.debugger-breakpoint-controls,
+.debugger-timeline-labels {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.debugger-integration-header,
+.debugger-integration-header > div {
+  justify-content: space-between;
+}
+
+.debugger-integration-header h3,
+.debugger-state-inspector h3 {
+  margin: 0;
+  font-size: 13px;
+}
+
+.debugger-status {
+  padding: 3px 8px;
+  border: 1px solid #30363d;
+  border-radius: 12px;
+  color: #8b949e;
+  text-transform: capitalize;
+}
+
+.debugger-status.running { color: #58a6ff; border-color: #388bfd; }
+.debugger-status.paused { color: #d29922; border-color: #9e6a03; }
+.debugger-status.completed { color: #3fb950; border-color: #238636; }
+.debugger-status.error { color: #ffa198; border-color: #f85149; }
+.debugger-status.stopped { color: #8b949e; }
+
+.debugger-integration-controls {
+  flex-wrap: wrap;
+}
+
+.debugger-integration-controls button,
+.debugger-breakpoint-controls button {
+  padding: 5px 9px;
+  border: 1px solid #30363d;
+  border-radius: 4px;
+  background: #21262d;
+  color: inherit;
+  cursor: pointer;
+}
+
+.debugger-integration-controls button:disabled,
+.debugger-breakpoint-controls button:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.debugger-integration-controls button[data-action="run"],
+.debugger-integration-controls button[data-action="resume"] {
+  border-color: #388bfd;
+  background: #1f6feb;
+}
+
+.debugger-current-instruction,
+.debugger-timeline,
+.debugger-breakpoints,
+.debugger-state-inspector,
+.debugger-state-columns > section,
+.debugger-measurements {
+  padding: 10px;
+  border: 1px solid #30363d;
+  border-radius: 5px;
+  background: #161b22;
+}
+
+.debugger-current-instruction {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.debugger-timeline input[type="range"] {
+  width: 100%;
+}
+
+.debugger-timeline-labels {
+  justify-content: space-between;
+  color: #8b949e;
+  font-size: 11px;
+}
+
+.debugger-breakpoint-controls {
+  flex-wrap: wrap;
+}
+
+.debugger-breakpoint-controls input {
+  width: 72px;
+}
+
+.debugger-breakpoints p,
+.debugger-breakpoints ul,
+.debugger-state-inspector p {
+  margin: 6px 0;
+}
+
+.debugger-breakpoints ul {
+  padding-left: 20px;
+}
+
+.debugger-state-summary {
+  margin: 8px 0;
+  color: #8b949e;
+}
+
+.debugger-state-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 8px;
+}
+
+.debugger-state-columns h4,
+.debugger-measurements h4 {
+  margin: 0 0 8px;
+  font-size: 11px;
+  text-transform: uppercase;
+}
+
+.debugger-state-columns ol {
+  max-height: 220px;
+  overflow: auto;
+  margin: 0;
+  padding-left: 24px;
+}
+
+.debugger-state-columns li {
+  padding: 2px 0;
+  white-space: nowrap;
+}
+
+.debugger-state-columns small {
+  color: #8b949e;
+}
+
+.debugger-muted {
+  color: #8b949e;
+}
+
+.debugger-notice {
+  padding: 8px 10px;
+  border: 1px solid #9e6a03;
+  border-radius: 4px;
+  background: rgba(210, 153, 34, 0.1);
+  color: #e3b341;
+}
+
+.debugger-error {
+  padding: 8px 10px;
+  border: 1px solid #f85149;
+  border-radius: 4px;
+  background: rgba(248, 81, 73, 0.1);
+  color: #ffa198;
+}
+
+.qstudio-debug-current-line {
+  background: rgba(56, 139, 253, 0.16);
+}
+
+.qstudio-debug-breakpoint-glyph {
+  background: #f85149;
+  border-radius: 50%;
+  width: 8px !important;
+  height: 8px !important;
+  margin-left: 5px;
+}
+
+.circuit-svg .gate-group.qstudio-debug-current-operation > rect,
+.circuit-svg .gate-group.qstudio-debug-current-operation > circle,
+.circuit-svg .gate-group.qstudio-debug-current-operation > g {
+  filter: drop-shadow(0 0 4px #58a6ff);
+}

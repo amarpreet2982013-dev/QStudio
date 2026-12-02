@@ -1,0 +1,549 @@
+const VALID_STATES = new Set(["idle", "running", "paused", "completed", "stopped", "error"]);
+const NON_RUNNING_STATES = new Set(["idle", "paused", "completed", "stopped", "error"]);
+
+export function getDebuggerControlState(status, step, totalSteps) {
+  const valid = VALID_STATES.has(status);
+  return {
+    run: valid && status === "idle",
+    pause: valid && status === "running",
+    resume: valid && status === "paused",
+    stepForward: valid && (status === "idle" || status === "paused") && step < totalSteps,
+    stepBack: valid && status !== "running" && step > 0,
+    stop: valid && (status === "idle" || status === "running" || status === "paused"),
+    reset: valid && NON_RUNNING_STATES.has(status),
+    timeline: valid && status !== "running",
+    breakpoint: valid && status !== "running",
+  };
+}
+
+export class DebuggerUiController {
+  constructor(api, onChange = () => {}) {
+    this.api = api;
+    this.onChange = onChange;
+    this.session = null;
+    this.snapshot = null;
+    this.breakpoints = [];
+    this.busyAction = null;
+    this.error = null;
+  }
+
+  async start(source, languageId) {
+    this.session = null;
+    this.snapshot = null;
+    this.breakpoints = [];
+    this.error = null;
+    this.publish();
+    const session = await this.api.create(source, languageId);
+    this.session = session;
+    this.snapshot = session.snapshot;
+    this.breakpoints = [];
+    this.publish();
+    return session;
+  }
+
+  async dispatch(action, payload = {}) {
+    if (!this.session)
+      throw new Error("No debugger session is active.");
+    const controls = getDebuggerControlState(
+      this.snapshot?.status,
+      this.snapshot?.programCounter ?? 0,
+      this.session.totalSteps,
+    );
+    if (action in controls && !controls[action])
+      throw new Error(`Debugger action '${action}' is not valid in ${this.snapshot?.status ?? "idle"} state.`);
+    if (action === "goToStep" && !controls.timeline)
+      throw new Error(`Timeline navigation is not valid in ${this.snapshot?.status ?? "idle"} state.`);
+    if (action === "toggleBreakpoint" && !controls.breakpoint)
+      throw new Error(`Breakpoint changes are not valid in ${this.snapshot?.status ?? "idle"} state.`);
+
+    this.busyAction = action;
+    if (action === "run" || action === "resume")
+      this.snapshot = { ...this.snapshot, status: "running" };
+    this.publish();
+    try {
+      const response = await this.api.action(this.session.sessionId, action, payload);
+      if (response.snapshot)
+        this.snapshot = response.snapshot;
+      if (Array.isArray(response.breakpoints))
+        this.breakpoints = response.breakpoints;
+      this.error = null;
+      return response;
+    } catch (error) {
+      this.error = error instanceof Error ? error.message : String(error);
+      try {
+        const latest = await this.api.action(this.session.sessionId, "snapshot");
+        this.snapshot = latest.snapshot;
+        this.breakpoints = latest.breakpoints ?? this.breakpoints;
+      } catch (snapshotError) {
+        this.error += `; unable to refresh debugger state: ${snapshotError instanceof Error ? snapshotError.message : String(snapshotError)}`;
+      }
+      throw error;
+    } finally {
+      this.busyAction = null;
+      this.publish();
+    }
+  }
+
+  async refresh() {
+    if (!this.session)
+      return null;
+    const response = await this.api.action(this.session.sessionId, "snapshot");
+    this.snapshot = response.snapshot;
+    this.breakpoints = response.breakpoints ?? this.breakpoints;
+    this.publish();
+    return this.snapshot;
+  }
+
+  clear() {
+    this.session = null;
+    this.snapshot = null;
+    this.breakpoints = [];
+    this.error = null;
+    this.busyAction = null;
+    this.publish();
+  }
+
+  publish() {
+    this.onChange({
+      session: this.session,
+      snapshot: this.snapshot,
+      breakpoints: [...this.breakpoints],
+      error: this.error,
+      busyAction: this.busyAction,
+    });
+  }
+}
+
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, (char) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+  })[char]);
+}
+
+function instructionDescription(instruction) {
+  if (!instruction)
+    return "No instruction selected";
+  const targetText = (instruction.targets ?? []).map((qubit) => `q[${qubit}]`).join(", ");
+  const controlText = (instruction.controls ?? []).map((qubit) => `q[${qubit}]`).join(", ");
+  return `${instruction.opcode.toUpperCase()}${targetText ? ` · targets ${targetText}` : ""}${controlText ? ` · controls ${controlText}` : ""}`;
+}
+
+function boundedRows(values, limit = 48) {
+  return [...values].sort((a, b) => b.probability - a.probability).slice(0, limit);
+}
+
+function renderState(snapshot) {
+  const state = snapshot?.state;
+  if (!state)
+    return `<p class="debugger-muted">Waiting for simulator state.</p>`;
+  const amplitudes = boundedRows((state.amplitudes ?? []).filter((row) => row.probability > 1e-14));
+  const probabilities = boundedRows(Object.entries(state.probabilities ?? {}).map(([basis, probability]) => ({ basis, probability })));
+  const measurements = Array.isArray(state.measurementRecords) && state.measurementRecords.length
+    ? `<pre>${escapeHtml(JSON.stringify(state.measurementRecords.slice(0, 8), null, 2))}</pre>`
+    : `<p class="debugger-muted">No per-shot measurement records are available at this step.</p>`;
+  return `
+    <div class="debugger-state-summary">${state.registers?.length ?? snapshot.qubits ?? "?"} qubits · ${state.executionMode ?? "unitary"} state</div>
+    <div class="debugger-state-columns">
+      <section><h4>Amplitudes${amplitudes.length ? ` (${amplitudes.length}${state.amplitudes?.length > amplitudes.length ? ` of ${state.amplitudes.length}` : ""})` : ""}</h4>
+        ${amplitudes.length ? `<ol>${amplitudes.map((row) => `<li><code>|${escapeHtml(row.basis)}⟩</code> ${Number(row.real).toFixed(5)} ${Number(row.imag) < 0 ? "−" : "+"} ${Math.abs(Number(row.imag)).toFixed(5)}i <small>p=${Number(row.probability).toFixed(5)}</small></li>`).join("")}</ol>` : `<p class="debugger-muted">No non-zero amplitudes.</p>`}
+      </section>
+      <section><h4>Basis probabilities${probabilities.length ? ` (${probabilities.length}${Object.keys(state.probabilities ?? {}).length > probabilities.length ? ` of ${Object.keys(state.probabilities).length}` : ""})` : ""}</h4>
+        ${probabilities.length ? `<ol>${probabilities.map((row) => `<li><code>|${escapeHtml(row.basis)}⟩</code> <span>${(row.probability * 100).toFixed(3)}%</span></li>`).join("")}</ol>` : `<p class="debugger-muted">No basis probabilities.</p>`}
+      </section>
+    </div>
+    <section class="debugger-measurements"><h4>Measurement results</h4>${measurements}</section>`;
+}
+
+export function mountDebuggerPanel({ container, api, editor, model }) {
+  const root = document.createElement("div");
+  root.className = "qstudio-debugger-root";
+  container.replaceChildren(root);
+  let metadata = null;
+  let currentSnapshot = null;
+  let currentBreakpoints = [];
+  let controller;
+  let pollTimer = null;
+  let decorationIds = [];
+  let editorDecorationKey = null;
+  let circuitDecorationKey = null;
+  let circuitSvg = null;
+  let source = model?.getValue() ?? "";
+  let languageId = model?.getLanguageId() ?? "";
+  let initializing = false;
+  let disposed = false;
+  const lineToOperation = new Map();
+  const onChange = (data) => {
+    currentSnapshot = data.snapshot;
+    currentBreakpoints = data.breakpoints;
+    render(data);
+    syncEditor();
+    syncCircuit();
+    if (currentSnapshot?.status === "running")
+      startPolling();
+    else
+      stopPolling();
+  };
+
+  controller = new DebuggerUiController(api, onChange);
+
+  function syncEditor() {
+    if (!editor || !metadata || !currentSnapshot)
+      return;
+    const decorations = [];
+    const activeLocation = currentSnapshot.currentLocation;
+    const activeLine = currentSnapshot.status === "running" || currentSnapshot.status === "paused"
+      ? activeLocation?.kind === "source" ? activeLocation.line : null
+      : null;
+    const breakpointKey = [...currentBreakpoints].sort((a, b) => a - b).join(",");
+    const nextDecorationKey = `${activeLine ?? ""}|${currentSnapshot.status}|${breakpointKey}`;
+    if (nextDecorationKey === editorDecorationKey)
+      return;
+    editorDecorationKey = nextDecorationKey;
+    if (activeLine) {
+      decorations.push({
+        range: new window.monaco.Range(activeLine, 1, activeLine, 1),
+        options: { isWholeLine: true, className: "qstudio-debug-current-line" },
+      });
+    }
+    const mappingByIndex = new Map(metadata.sourceMappings.map((mapping) => [mapping.operationIndex, mapping]));
+    for (const operationIndex of currentBreakpoints) {
+      const mapping = mappingByIndex.get(operationIndex);
+      if (!mapping)
+        continue;
+      decorations.push({
+        range: new window.monaco.Range(mapping.line, 1, mapping.line, 1),
+        options: {
+          isWholeLine: false,
+          glyphMarginClassName: "qstudio-debug-breakpoint-glyph",
+          hoverMessage: { value: `Source-line breakpoint · operation ${operationIndex + 1}` },
+        },
+      });
+    }
+    decorationIds = editor.deltaDecorations(decorationIds, decorations);
+    if (activeLine)
+      editor.revealLineInCenterIfOutsideViewport(activeLine);
+  }
+
+  function syncCircuit() {
+    const svg = document.querySelector(".circuit-svg");
+    const currentIndex = currentSnapshot?.currentLocation?.operationIndex;
+    const isActive = currentSnapshot?.status === "running" || currentSnapshot?.status === "paused";
+    const nextDecorationKey = `${isActive ? currentIndex ?? "" : ""}`;
+    if (svg === circuitSvg && nextDecorationKey === circuitDecorationKey)
+      return;
+    circuitSvg = svg;
+    circuitDecorationKey = nextDecorationKey;
+    svg?.querySelectorAll(".operations > .gate-group").forEach((operation, index) => {
+      operation.classList.toggle(
+        "qstudio-debug-current-operation",
+        currentIndex === index && isActive,
+      );
+    });
+  }
+
+  function controlState(snapshot) {
+    return getDebuggerControlState(snapshot?.status, snapshot?.programCounter ?? 0, metadata?.totalSteps ?? 0);
+  }
+
+  function render(data = {}) {
+    if (disposed)
+      return;
+    const snapshot = data.snapshot ?? currentSnapshot;
+    const status = snapshot?.status ?? (data.error ? "error" : "idle");
+    const controls = controlState(snapshot);
+    const instruction = snapshot?.currentInstruction;
+    const sourceLocation = snapshot?.currentLocation?.kind === "source"
+      ? `Source line ${snapshot.currentLocation.line}`
+      : snapshot?.currentLocation?.kind === "instruction"
+        ? `Instruction ${snapshot.currentLocation.operationIndex + 1} (no source mapping)`
+        : "No current instruction";
+    const breakpointIndex = snapshot?.currentLocation?.operationIndex ?? snapshot?.programCounter ?? 0;
+    const breakpointEntries = currentBreakpoints.map((operationIndex) => {
+      const mapping = metadata?.sourceMappings.find((entry) => entry.operationIndex === operationIndex);
+      return mapping
+        ? `<li>Source line ${mapping.line} · operation ${operationIndex + 1}</li>`
+        : `<li>Instruction ${operationIndex + 1} · no source mapping</li>`;
+    }).join("");
+    const statusClass = status === "error" ? "error" : status;
+    root.innerHTML = `
+      <div class="debugger-integration-header">
+        <div><h3>Quantum Debugger</h3><span class="debugger-status ${statusClass}">${escapeHtml(status)}</span></div>
+        <span>${snapshot ? `Step ${snapshot.programCounter} / ${metadata?.totalSteps ?? 0}` : "Preparing session"}</span>
+      </div>
+      <div class="debugger-integration-controls">
+        <button data-action="run" ${controls.run ? "" : "disabled"}>Run</button>
+        <button data-action="pause" ${controls.pause ? "" : "disabled"}>Pause</button>
+        <button data-action="resume" ${controls.resume ? "" : "disabled"}>Resume</button>
+        <button data-action="stepForward" ${controls.stepForward ? "" : "disabled"}>Step Forward</button>
+        <button data-action="stepBack" ${controls.stepBack ? "" : "disabled"}>Step Back</button>
+        <button data-action="stop" ${controls.stop ? "" : "disabled"}>Stop</button>
+        <button data-action="reset" ${controls.reset ? "" : "disabled"}>Reset</button>
+      </div>
+      <div class="debugger-current-instruction">
+        <strong>${escapeHtml(instructionDescription(instruction))}</strong>
+        <span>${escapeHtml(sourceLocation)}</span>
+      </div>
+      <section class="debugger-timeline">
+        <label for="qstudio-debugger-timeline">Execution timeline</label>
+        <input id="qstudio-debugger-timeline" type="range" min="0" max="${metadata?.totalSteps ?? 0}" value="${snapshot?.programCounter ?? 0}" ${controls.timeline ? "" : "disabled"} aria-label="Debugger timeline" />
+        <div class="debugger-timeline-labels"><span>0 · Initial state</span><span>${metadata?.totalSteps ?? 0} · Complete</span></div>
+      </section>
+      <section class="debugger-breakpoints">
+        <div class="debugger-breakpoint-controls">
+          <label for="qstudio-breakpoint-index">Instruction breakpoint</label>
+          <input id="qstudio-breakpoint-index" type="number" min="0" max="${Math.max(0, (metadata?.totalSteps ?? 1) - 1)}" value="${Math.min(breakpointIndex, Math.max(0, (metadata?.totalSteps ?? 1) - 1))}" ${controls.breakpoint && metadata?.totalSteps ? "" : "disabled"} />
+          <button data-action="toggleBreakpoint" ${controls.breakpoint && metadata?.totalSteps ? "" : "disabled"}>${currentBreakpoints.includes(breakpointIndex) ? "Remove breakpoint" : "Toggle breakpoint"}</button>
+        </div>
+        <p>Click a mapped Monaco gutter marker for a source-line breakpoint. Unmapped locations are instruction-only.</p>
+        <ul>${breakpointEntries || `<li class="debugger-muted">No breakpoints</li>`}</ul>
+      </section>
+      ${data.error ? `<div class="debugger-error" role="alert">${escapeHtml(data.error)}</div>` : ""}
+      ${status === "error" || status === "stopped" || status === "idle" && snapshot?.programCounter === 0
+        ? `<div class="debugger-notice">${status === "error" ? "Execution failed. Reset or load another program to start again." : status === "stopped" ? "Execution stopped; the current snapshot is retained for inspection." : "Dynamic-circuit trajectory debugging is unsupported. Measurement feed-forward and conditional operations cannot be stepped."}</div>`
+        : ""}
+      <section class="debugger-state-inspector"><h3>State Inspector</h3>${renderState(snapshot)}</section>`;
+
+    root.querySelectorAll("[data-action]").forEach((button) => {
+      button.addEventListener("click", () => {
+        const action = button.dataset.action;
+        const payload = action === "toggleBreakpoint"
+          ? { operationIndex: Number(root.querySelector("#qstudio-breakpoint-index")?.value) }
+          : {};
+        void controller.dispatch(action, payload).catch((error) => {
+          render({ snapshot: currentSnapshot, error: error instanceof Error ? error.message : String(error) });
+          syncEditor();
+          syncCircuit();
+        });
+      });
+    });
+    root.querySelector("#qstudio-debugger-timeline")?.addEventListener("change", (event) => {
+      void controller.dispatch("goToStep", { step: Number(event.target.value) }).catch((error) => {
+        render({ snapshot: currentSnapshot, error: error instanceof Error ? error.message : String(error) });
+      });
+    });
+  }
+
+  async function toggleMappedBreakpoint(line) {
+    const operationIndex = lineToOperation.get(line);
+    if (operationIndex === undefined)
+      return;
+    try {
+      await controller.dispatch("toggleBreakpoint", { operationIndex });
+    } catch (error) {
+      render({ snapshot: currentSnapshot, error: error instanceof Error ? error.message : String(error) });
+    }
+  }
+
+  function renderInitialError(error) {
+    const message = error instanceof Error ? error.message : String(error);
+    const notice = /dynamic-circuit trajectories/i.test(message)
+      ? "Dynamic-circuit trajectory debugging is unsupported. This session was not started."
+      : "This program could not be compiled into a debugger session.";
+    root.innerHTML = `<div class="debugger-error" role="alert">${escapeHtml(message)}</div><div class="debugger-notice">${notice}</div>`;
+  }
+
+  function startPolling() {
+    if (pollTimer || !controller.session)
+      return;
+    pollTimer = setInterval(() => {
+      void controller.refresh().catch((error) => {
+        render({ snapshot: currentSnapshot, error: error instanceof Error ? error.message : String(error) });
+      });
+    }, 120);
+  }
+
+  function stopPolling() {
+    if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+  }
+
+  const editorMouseSubscription = editor?.onMouseDown?.((event) => {
+    const glyphTarget = window.monaco?.editor?.MouseTargetType?.GUTTER_GLYPH_MARGIN;
+    if (glyphTarget === undefined || event.target.type !== glyphTarget)
+      return;
+    const line = event.target.position?.lineNumber;
+    if (!Number.isInteger(line) || !lineToOperation.has(line))
+      return;
+    event.event.preventDefault();
+    void toggleMappedBreakpoint(line);
+  });
+  editor?.updateOptions?.({ glyphMargin: true });
+
+  async function initialize() {
+    if (initializing || disposed)
+      return;
+    initializing = true;
+    try {
+      metadata = await api.create(source, languageId);
+      if (disposed)
+        return;
+      lineToOperation.clear();
+      for (const mapping of metadata.sourceMappings) {
+        if (!lineToOperation.has(mapping.line))
+          lineToOperation.set(mapping.line, mapping.operationIndex);
+      }
+      controller.session = metadata;
+      controller.snapshot = metadata.snapshot;
+      controller.publish();
+    } catch (error) {
+      renderInitialError(error);
+    } finally {
+      initializing = false;
+    }
+  }
+
+  void initialize();
+
+  return {
+    controller,
+    async reload(nextModel) {
+      source = nextModel?.getValue() ?? "";
+      languageId = nextModel?.getLanguageId() ?? "";
+      metadata = null;
+      currentSnapshot = null;
+      currentBreakpoints = [];
+      lineToOperation.clear();
+      controller.clear();
+      decorationIds = editor?.deltaDecorations?.(decorationIds, []) ?? [];
+      editorDecorationKey = null;
+      syncCircuit();
+      initializing = false;
+      await initialize();
+    },
+    dispose() {
+      disposed = true;
+      stopPolling();
+      editorMouseSubscription?.dispose();
+      decorationIds = editor?.deltaDecorations?.(decorationIds, []) ?? [];
+      editorDecorationKey = null;
+      circuitSvg = null;
+      circuitDecorationKey = null;
+      syncCircuit();
+      controller.clear();
+    },
+    syncViews() {
+      syncEditor();
+      syncCircuit();
+    },
+  };
+}
+
+let integrationStarted = false;
+let monacoWaitTimer = null;
+let monacoWaitAttempts = 0;
+
+function initializeUiIntegration() {
+  if (!document.body || !window.silq?.debugger || integrationStarted)
+    return;
+  if (!window.monaco?.editor) {
+    if (!monacoWaitTimer) {
+      monacoWaitTimer = setInterval(() => {
+        monacoWaitAttempts++;
+        if (window.monaco?.editor) {
+          clearInterval(monacoWaitTimer);
+          monacoWaitTimer = null;
+          initializeUiIntegration();
+        } else if (monacoWaitAttempts >= 300) {
+          clearInterval(monacoWaitTimer);
+          monacoWaitTimer = null;
+          console.error("Quantum debugger UI could not connect because Monaco did not initialize.");
+        }
+      }, 100);
+    }
+    return;
+  }
+  integrationStarted = true;
+  let activeDashboard = null;
+  let mounted = null;
+  let activeModel = null;
+  let activeSignature = null;
+  let modelSubscriptions = [];
+  let changeTimer = null;
+
+  const currentEditor = () => window.monaco.editor.getEditors?.()[0] ?? null;
+  const currentModel = () => currentEditor()?.getModel?.() ?? null;
+  const signatureFor = (model) => model ? `${model.uri?.toString?.() ?? ""}\n${model.getLanguageId()}\n${model.getValue()}` : "";
+  const clearMounted = () => {
+    if (mounted) {
+      mounted.dispose();
+      mounted = null;
+    }
+    activeDashboard = null;
+  };
+  const connectModel = (model) => {
+    modelSubscriptions.forEach((subscription) => subscription.dispose());
+    modelSubscriptions = [];
+    activeModel = model;
+    activeSignature = signatureFor(model);
+    const refreshFromModel = () => {
+      clearTimeout(changeTimer);
+      changeTimer = setTimeout(() => {
+        const current = currentModel();
+        if (current !== activeModel)
+          connectModel(current);
+        const nextSignature = signatureFor(current);
+        if (nextSignature !== activeSignature) {
+          activeSignature = nextSignature;
+          if (mounted)
+            void mounted.reload(current);
+        }
+      }, 250);
+    };
+    if (model?.onDidChangeContent) {
+      modelSubscriptions.push(model.onDidChangeContent(refreshFromModel));
+    }
+    if (model?.onDidChangeLanguage)
+      modelSubscriptions.push(model.onDidChangeLanguage(refreshFromModel));
+  };
+  const syncDashboard = () => {
+    const editor = currentEditor();
+    const model = editor?.getModel?.() ?? null;
+    if (model !== activeModel)
+      connectModel(model);
+    const dashboard = document.querySelector(".debugger-dashboard");
+    if (!dashboard) {
+      if (activeDashboard)
+        clearMounted();
+      return;
+    }
+    if (dashboard === activeDashboard && dashboard.querySelector(".qstudio-debugger-root")) {
+      mounted?.syncViews();
+      return;
+    }
+    clearMounted();
+    activeDashboard = dashboard;
+    if (!model) {
+      dashboard.textContent = "Open a source file to start debugging.";
+      return;
+    }
+    mounted = mountDebuggerPanel({
+      container: dashboard,
+      api: window.silq.debugger,
+      editor,
+      model,
+    });
+  };
+  const observer = new MutationObserver(syncDashboard);
+  observer.observe(document.body, { childList: true, subtree: true });
+  const editor = currentEditor();
+  editor?.onDidChangeModel?.(() => {
+    connectModel(currentModel());
+    syncDashboard();
+  });
+  connectModel(currentModel());
+  syncDashboard();
+  setInterval(syncDashboard, 300);
+}
+
+if (typeof window !== "undefined" && typeof document !== "undefined") {
+  if (document.readyState === "loading")
+    document.addEventListener("DOMContentLoaded", initializeUiIntegration, { once: true });
+  else
+    initializeUiIntegration();
+}

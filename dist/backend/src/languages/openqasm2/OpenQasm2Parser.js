@@ -25,6 +25,11 @@ const GATE_OPCODES = {
     cx: "cx",
     cnot: "cx",
     cz: "cz",
+    rx: "rx",
+    ry: "ry",
+    rz: "rz",
+    u1: "u1",
+    u3: "u3",
     swap: "swap",
 };
 class OpenQasm2Parser {
@@ -133,6 +138,7 @@ class OpenQasm2Parser {
         const symbols = new Map();
         const operations = [];
         const classicalOffsets = new Map();
+        const qubitOffsets = new Map();
         let totalQubits = 0;
         let totalClassicalBits = 0;
         const firstToken = tokens[0] ?? { start: 0, end: 0, line: 1, column: 1 };
@@ -195,7 +201,8 @@ class OpenQasm2Parser {
                     });
                 }
                 else {
-                    symbols.set(nameToken.value, { kind: "qubit", size, range: nodeRange, references: [] });
+                    qubitOffsets.set(nameToken.value, totalQubits);
+                    symbols.set(nameToken.value, { kind: "qubit", size, range: nodeRange, baseOffset: totalQubits, references: [] });
                     totalQubits += size;
                 }
                 const qNode = {
@@ -435,7 +442,7 @@ class OpenQasm2Parser {
                 range,
             });
         }
-        return { name: start.value, index, range };
+        return { name: start.value, index: (symbol.baseOffset ?? 0) + index, range };
     }
     consumeBitRef(tokens, offsets) {
         const nameToken = this.expect(tokens, "identifier");

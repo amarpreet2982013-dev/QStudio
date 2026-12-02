@@ -13,9 +13,11 @@ const QuantumFrameworkBridge_1 = require("../backend/src/frameworks/QuantumFrame
 const QsimAdapter_1 = require("../backend/src/frameworks/QsimAdapter");
 const CircuitGenerator_1 = require("../backend/src/compiler/CircuitGenerator");
 const StateVectorSimulator_1 = require("../simulator/StateVectorSimulator");
+const DebuggerService_1 = require("../simulator/DebuggerService");
 let windowRef;
 const isDev = !electron_1.app.isPackaged;
 const nativeSimulator = new StateVectorSimulator_1.StateVectorSimulator();
+const debuggerService = new DebuggerService_1.DebuggerService();
 // AI provider is a module-level singleton so that the user consent cache
 // (consentedEndpoints) persists for the lifetime of the application window.
 // Creating a new provider per IPC call reset the consent on every invocation.
@@ -185,6 +187,10 @@ async function createWindow() {
             allowRunningInsecureContent: false,
         },
     });
+    const debuggerOwnerId = windowRef.webContents.id;
+    windowRef.webContents.on("destroyed", () => {
+        debuggerService.delete(debuggerOwnerId);
+    });
     // Restrict navigation: prevent the renderer from being navigated away to untrusted origins
     windowRef.webContents.on("will-navigate", (event, navigationUrl) => {
         try {
@@ -275,6 +281,14 @@ electron_1.app.whenReady().then(async () => {
             throw new Error("Invalid arguments for AI completion.");
         }
         return new AIService_1.AIService(getAIProvider()).execute(action, source, diagnostics);
+    });
+    electron_1.ipcMain.handle("debugger:create", async (event, source, languageId) => {
+        validateSender(event);
+        return debuggerService.create(event.sender.id, source, languageId);
+    });
+    electron_1.ipcMain.handle("debugger:action", async (event, sessionId, action, payload) => {
+        validateSender(event);
+        return debuggerService.action(event.sender.id, sessionId, action, payload);
     });
     // Quantum Framework Integrations IPC Channels
     electron_1.ipcMain.handle("frameworks:probe", async (event) => {

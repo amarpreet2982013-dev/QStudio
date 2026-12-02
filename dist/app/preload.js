@@ -19,6 +19,8 @@ const ALLOWED_CHANNELS = new Set([
     "frameworks:jaxGradient",
     "frameworks:jaxVmapSweep",
     "frameworks:probeTfq",
+    "debugger:create",
+    "debugger:action",
 ]);
 function invokeAllowed(channel, ...args) {
     if (!ALLOWED_CHANNELS.has(channel)) {
@@ -55,6 +57,23 @@ electron_1.contextBridge.exposeInMainWorld("silq", Object.freeze({
             throw new TypeError("Invalid AI completion arguments.");
         }
         return invokeAllowed("ai:complete", action, source, diagnostics);
+    },
+    debugger: {
+        create: (source, languageId) => {
+            if (typeof source !== "string" || (languageId !== undefined && typeof languageId !== "string")) {
+                throw new TypeError("Invalid debugger source or language.");
+            }
+            return invokeAllowed("debugger:create", source, languageId);
+        },
+        action: (sessionId, action, payload) => {
+            if (typeof sessionId !== "string" || typeof action !== "string") {
+                throw new TypeError("Invalid debugger session or action.");
+            }
+            if (payload !== undefined && (!payload || typeof payload !== "object" || Array.isArray(payload))) {
+                throw new TypeError("Debugger action payload must be an object.");
+            }
+            return invokeAllowed("debugger:action", sessionId, action, payload);
+        },
     },
     frameworks: {
         probe: () => invokeAllowed("frameworks:probe"),
