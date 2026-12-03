@@ -14,8 +14,18 @@ const QsimAdapter_1 = require("../backend/src/frameworks/QsimAdapter");
 const CircuitGenerator_1 = require("../backend/src/compiler/CircuitGenerator");
 const StateVectorSimulator_1 = require("../simulator/StateVectorSimulator");
 const DebuggerService_1 = require("../simulator/DebuggerService");
+const ipcSecurity_1 = require("./ipcSecurity");
 let windowRef;
 const isDev = !electron_1.app.isPackaged;
+const TRUSTED_INDEX_PATH = node_path_1.default.join(__dirname, "../renderer/index.html");
+function getSecurityOptions() {
+    return {
+        isDev,
+        trustedIndexPath: TRUSTED_INDEX_PATH,
+        devServerUrl: isDev ? process.env.VITE_DEV_SERVER_URL : undefined,
+        expectedWebContentsId: windowRef && !windowRef.isDestroyed() ? windowRef.webContents.id : undefined,
+    };
+}
 const nativeSimulator = new StateVectorSimulator_1.StateVectorSimulator();
 const debuggerService = new DebuggerService_1.DebuggerService();
 // AI provider is a module-level singleton so that the user consent cache
@@ -83,15 +93,17 @@ function validateSimulationRequest(circuit, shots) {
             throw new Error(`Circuit operation ${index} contains a qubit index outside the register.`);
         }
     }
-    if (shots > MAX_RESET_TRAJECTORY_SHOTS &&
-        circuit.operations.some((operation) => operation.gate.toUpperCase() === "RESET")) {
-        throw new Error(`Reset trajectory simulations are limited to ${MAX_RESET_TRAJECTORY_SHOTS} shots per run.`);
+    const hasTrajectoryOp = circuit.operations.some((operation) => {
+        const gate = operation.gate.toUpperCase();
+        return gate === "RESET" || gate === "MEASURE" || gate === "M";
+    });
+    if (shots > MAX_RESET_TRAJECTORY_SHOTS && hasTrajectoryOp) {
+        throw new Error(`Trajectory simulations with reset or measurement are limited to ${MAX_RESET_TRAJECTORY_SHOTS} shots per run.`);
     }
-    const resetOperations = circuit.operations.filter((operation) => operation.gate.toUpperCase() === "RESET").length;
-    if (resetOperations > 0) {
+    if (hasTrajectoryOp) {
         const workUnits = BigInt(shots) * (1n << BigInt(circuit.qubits)) * BigInt(circuit.operations.length + 2 * circuit.qubits);
         if (workUnits > 500000000n) {
-            throw new Error(`Reset trajectory workload (${workUnits} units) exceeds the limit of 500000000.`);
+            throw new Error(`Trajectory workload (${workUnits} units) exceeds the limit of 500000000.`);
         }
     }
 }
@@ -138,19 +150,7 @@ async function simulateNativeCircuit(circuit, shots, seed) {
     };
 }
 function validateSender(event) {
-    const frame = event.senderFrame;
-    if (!frame) {
-        throw new Error("Invalid IPC invocation: missing sender frame.");
-    }
-    const frameUrl = frame.url;
-    const isAllowed = isDev
-        ? frameUrl.startsWith("http://127.0.0.1:5173") ||
-            frameUrl.startsWith("http://localhost:5173") ||
-            frameUrl.startsWith("file://")
-        : frameUrl.startsWith("file://");
-    if (!isAllowed) {
-        throw new Error(`Unauthorized IPC invocation from origin: ${frameUrl}`);
-    }
+    (0, ipcSecurity_1.validateIpcSender)(event, getSecurityOptions());
 }
 async function createWindow() {
     // Enforce Content Security Policy via HTTP / load session headers
@@ -191,21 +191,14 @@ async function createWindow() {
     windowRef.webContents.on("destroyed", () => {
         debuggerService.delete(debuggerOwnerId);
     });
-    // Restrict navigation: prevent the renderer from being navigated away to untrusted origins
+    // Restrict navigation and redirects: prevent the renderer from leaving the trusted application document
     windowRef.webContents.on("will-navigate", (event, navigationUrl) => {
-        try {
-            const parsedUrl = new URL(navigationUrl);
-            const isAllowed = isDev
-                ? (parsedUrl.protocol === "http:" &&
-                    (parsedUrl.hostname === "127.0.0.1" || parsedUrl.hostname === "localhost") &&
-                    parsedUrl.port === "5173") ||
-                    parsedUrl.protocol === "file:"
-                : parsedUrl.protocol === "file:";
-            if (!isAllowed) {
-                event.preventDefault();
-            }
+        if (!(0, ipcSecurity_1.isTrustedAppUrl)(navigationUrl, getSecurityOptions())) {
+            event.preventDefault();
         }
-        catch {
+    });
+    windowRef.webContents.on("will-redirect", (event, navigationUrl) => {
+        if (!(0, ipcSecurity_1.isTrustedAppUrl)(navigationUrl, getSecurityOptions())) {
             event.preventDefault();
         }
     });
@@ -223,6 +216,9 @@ async function createWindow() {
         return { action: "deny" };
     });
     if (isDev && process.env.VITE_DEV_SERVER_URL) {
+        if (!(0, ipcSecurity_1.isTrustedAppUrl)(process.env.VITE_DEV_SERVER_URL, getSecurityOptions())) {
+            throw new Error(`Untrusted VITE_DEV_SERVER_URL: ${process.env.VITE_DEV_SERVER_URL}`);
+        }
         await windowRef.loadURL(process.env.VITE_DEV_SERVER_URL);
     }
     else if (isDev) {
@@ -230,11 +226,11 @@ async function createWindow() {
             await windowRef.loadURL("http://127.0.0.1:5173");
         }
         catch {
-            await windowRef.loadFile(node_path_1.default.join(__dirname, "../renderer/index.html"));
+            await windowRef.loadFile(TRUSTED_INDEX_PATH);
         }
     }
     else {
-        await windowRef.loadFile(node_path_1.default.join(__dirname, "../renderer/index.html"));
+        await windowRef.loadFile(TRUSTED_INDEX_PATH);
     }
 }
 electron_1.app.whenReady().then(async () => {

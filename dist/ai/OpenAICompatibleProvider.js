@@ -132,14 +132,12 @@ class OpenAICompatibleProvider {
             throw new Error(`AI provider returned HTTP ${response.status} (${response.statusText || "Error"}).`);
         }
         // Check Content-Length if provided
-        const contentLength = response.headers.get("content-length");
+        const contentLength = response.headers?.get?.("content-length");
         if (contentLength && parseInt(contentLength, 10) > exports.MAX_AI_RESPONSE_BYTES) {
+            await response.body?.cancel?.();
             throw new Error(`AI response exceeded maximum allowed size of ${exports.MAX_AI_RESPONSE_BYTES} bytes.`);
         }
-        const rawText = await response.text();
-        if (Buffer.byteLength(rawText, "utf8") > exports.MAX_AI_RESPONSE_BYTES) {
-            throw new Error(`AI response payload exceeded maximum allowed size of ${exports.MAX_AI_RESPONSE_BYTES} bytes.`);
-        }
+        const rawText = await readBoundedResponseText(response, exports.MAX_AI_RESPONSE_BYTES);
         let payload;
         try {
             payload = JSON.parse(rawText);
@@ -155,3 +153,40 @@ class OpenAICompatibleProvider {
     }
 }
 exports.OpenAICompatibleProvider = OpenAICompatibleProvider;
+async function readBoundedResponseText(response, maxBytes) {
+    if (response.body && typeof response.body.getReader === "function") {
+        const reader = response.body.getReader();
+        const chunks = [];
+        let totalBytes = 0;
+        try {
+            while (true) {
+                const { done, value } = await reader.read();
+                if (done) {
+                    break;
+                }
+                const chunk = value instanceof Uint8Array ? value : new Uint8Array(value);
+                totalBytes += chunk.byteLength;
+                if (totalBytes > maxBytes) {
+                    await reader.cancel("AI response exceeded maximum allowed size.");
+                    throw new Error(`AI response payload exceeded maximum allowed size of ${maxBytes} bytes.`);
+                }
+                chunks.push(chunk);
+            }
+        }
+        finally {
+            reader.releaseLock?.();
+        }
+        const combined = new Uint8Array(totalBytes);
+        let offset = 0;
+        for (const chunk of chunks) {
+            combined.set(chunk, offset);
+            offset += chunk.byteLength;
+        }
+        return new TextDecoder("utf-8").decode(combined);
+    }
+    const rawText = await response.text();
+    if (Buffer.byteLength(rawText, "utf8") > maxBytes) {
+        throw new Error(`AI response payload exceeded maximum allowed size of ${maxBytes} bytes.`);
+    }
+    return rawText;
+}

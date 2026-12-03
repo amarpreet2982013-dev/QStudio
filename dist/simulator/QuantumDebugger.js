@@ -22,10 +22,6 @@ class QuantumDebugger {
         this.assertProgram(program);
         this.program = program;
         this.simulator = simulator;
-        this.options = options;
-        if (program.operations.some((operation) => operation.classicalTarget !== undefined || operation.condition !== undefined)) {
-            throw new Error("The step debugger does not yet support dynamic-circuit trajectories. Use simulation output for per-shot measurement records.");
-        }
         this.options = { ...options, replaySeed: options.replaySeed ?? 0 };
         this.initialize();
     }
@@ -326,6 +322,9 @@ class QuantumDebugger {
         }
         if (program.operations.some((operation) => operation.classicalTarget !== undefined || operation.condition !== undefined)) {
             throw new Error("The step debugger does not yet support dynamic-circuit trajectories. Use simulation output for per-shot measurement records.");
+        }
+        if (program.operations.some((operation) => operation.opcode === "measure")) {
+            throw new Error("The step debugger does not yet support measurement or dynamic-circuit trajectories. Use simulation output for per-shot measurement records.");
         }
     }
 }

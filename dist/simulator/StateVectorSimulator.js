@@ -111,21 +111,21 @@ class StateVectorSimulator {
         if (!Number.isInteger(shots) || shots < 1 || shots > this.maxShots) {
             throw new Error(`Invalid shots count: must be an integer between 1 and ${this.maxShots}.`);
         }
-        if (shots > exports.MAX_RESET_TRAJECTORY_SHOTS &&
-            ir.operations.some((operation) => operation.opcode === "reset")) {
-            throw new Error(`Reset trajectory simulations are limited to ${exports.MAX_RESET_TRAJECTORY_SHOTS} shots per run.`);
-        }
         const hasReset = ir.operations.some((operation) => operation.opcode === "reset");
+        const hasMeasurement = ir.operations.some((operation) => operation.opcode === "measure");
         const hasDynamicOperations = ir.operations.some((operation) => operation.condition !== undefined || operation.classicalTarget !== undefined);
+        if (shots > exports.MAX_RESET_TRAJECTORY_SHOTS && (hasReset || hasMeasurement)) {
+            throw new Error(`${hasReset ? "Reset" : "Measurement"} trajectory simulations are limited to ${exports.MAX_RESET_TRAJECTORY_SHOTS} shots per run.`);
+        }
         if (hasDynamicOperations) {
             this.validateDynamicOperations(ir, shots);
         }
-        if (hasReset || hasDynamicOperations) {
+        if (hasReset || hasMeasurement || hasDynamicOperations) {
             const workUnits = BigInt(shots) *
                 (1n << BigInt(ir.qubits)) *
                 BigInt(ir.operations.length + 2 * ir.qubits);
             if (workUnits > BigInt(exports.MAX_RESET_TRAJECTORY_WORK_UNITS)) {
-                throw new Error(`${hasReset ? "Reset trajectory" : "Dynamic trajectory"} workload (${workUnits} units) exceeds the limit of ${exports.MAX_RESET_TRAJECTORY_WORK_UNITS}.`);
+                throw new Error(`${hasDynamicOperations ? "Dynamic trajectory" : hasReset ? "Reset trajectory" : "Measurement trajectory"} workload (${workUnits} units) exceeds the limit of ${exports.MAX_RESET_TRAJECTORY_WORK_UNITS}.`);
             }
         }
         this.cancelled = false;
@@ -133,7 +133,7 @@ class StateVectorSimulator {
         if (hasDynamicOperations) {
             return this.runDynamicEnsemble(ir, shots, started);
         }
-        if (hasReset) {
+        if (hasReset || hasMeasurement) {
             return this.runResetEnsemble(ir, shots, started);
         }
         this.initialize(ir.qubits);
@@ -554,7 +554,10 @@ class StateVectorSimulator {
                 this.reset(a);
                 break;
             case "measure":
-                this.assertQubit(a);
+                if (operation.targets.length !== 1 || (operation.controls && operation.controls.length !== 0)) {
+                    throw new Error("Measurement operation must target exactly one qubit with no controls.");
+                }
+                this.measureNow(a);
                 break;
             default:
                 throw new Error(`Unsupported or invalid operation opcode: '${operation.opcode}'.`);

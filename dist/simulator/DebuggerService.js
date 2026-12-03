@@ -101,19 +101,23 @@ class DebuggerService {
         if (!ACTIONS.has(action)) {
             throw new Error(`Unsupported debugger action: '${action}'.`);
         }
+        const safePayload = payload === undefined ? {} : payload;
+        if (!safePayload || typeof safePayload !== "object" || Array.isArray(safePayload)) {
+            throw new Error("Debugger action payload must be an object.");
+        }
         const debuggerInstance = session.debuggerInstance;
         if (action === "toggleBreakpoint") {
-            if (!Number.isInteger(payload.operationIndex)) {
+            if (!Number.isInteger(safePayload.operationIndex)) {
                 throw new Error("Breakpoint operation index must be an integer.");
             }
-            const breakpointAdded = debuggerInstance.toggleBreakpoint(payload.operationIndex);
+            const breakpointAdded = debuggerInstance.toggleBreakpoint(safePayload.operationIndex);
             return { breakpointAdded, breakpoints: this.breakpoints(debuggerInstance), snapshot: debuggerInstance.snapshot() };
         }
         if (action === "goToStep") {
-            if (!Number.isInteger(payload.step)) {
+            if (!Number.isInteger(safePayload.step)) {
                 throw new Error("Timeline step must be an integer.");
             }
-            return { snapshot: await debuggerInstance.goToStep(payload.step) };
+            return { snapshot: await debuggerInstance.goToStep(safePayload.step) };
         }
         if (action === "snapshot") {
             return { breakpoints: this.breakpoints(debuggerInstance), snapshot: debuggerInstance.snapshot() };

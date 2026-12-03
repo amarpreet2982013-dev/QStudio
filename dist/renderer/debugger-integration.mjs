@@ -303,7 +303,7 @@ export function mountDebuggerPanel({ container, api, editor, model }) {
       </section>
       ${data.error ? `<div class="debugger-error" role="alert">${escapeHtml(data.error)}</div>` : ""}
       ${status === "error" || status === "stopped" || status === "idle" && snapshot?.programCounter === 0
-        ? `<div class="debugger-notice">${status === "error" ? "Execution failed. Reset or load another program to start again." : status === "stopped" ? "Execution stopped; the current snapshot is retained for inspection." : "Dynamic-circuit trajectory debugging is unsupported. Measurement feed-forward and conditional operations cannot be stepped."}</div>`
+        ? `<div class="debugger-notice">${status === "error" ? "Execution failed. Reset or load another program to start again." : status === "stopped" ? "Execution stopped; the current snapshot is retained for inspection." : "Measurement and dynamic-circuit trajectory debugging are unsupported. Measurements and conditional operations cannot be stepped."}</div>`
         : ""}
       <section class="debugger-state-inspector"><h3>State Inspector</h3>${renderState(snapshot)}</section>`;
 
@@ -341,7 +341,7 @@ export function mountDebuggerPanel({ container, api, editor, model }) {
   function renderInitialError(error) {
     const message = error instanceof Error ? error.message : String(error);
     const notice = /dynamic-circuit trajectories/i.test(message)
-      ? "Dynamic-circuit trajectory debugging is unsupported. This session was not started."
+      ? "Measurement and dynamic-circuit trajectory debugging are unsupported. This session was not started."
       : "This program could not be compiled into a debugger session.";
     root.innerHTML = `<div class="debugger-error" role="alert">${escapeHtml(message)}</div><div class="debugger-notice">${notice}</div>`;
   }
