@@ -12,6 +12,7 @@ class CircuitGenerator {
                 gate: operation.opcode.toUpperCase(),
                 targets: [...operation.controls, ...operation.targets],
                 moment,
+                ...(Array.isArray(operation.params) && operation.params.length > 0 ? { params: [...operation.params] } : {}),
                 ...(operation.classicalTarget === undefined ? {} : { classicalTarget: operation.classicalTarget }),
                 ...(operation.condition === undefined ? {} : { condition: operation.condition }),
             })),
@@ -56,6 +57,7 @@ function circuitModelToIR(circuit) {
                 targets: operation.targets,
                 controls: [],
                 source: { start: 0, end: 0, line: 1, column: index + 1 },
+                ...(Array.isArray(operation.params) && operation.params.length > 0 ? { params: [...operation.params] } : {}),
                 ...(operation.classicalTarget === undefined ? {} : { classicalTarget: operation.classicalTarget }),
                 ...(operation.condition === undefined ? {} : { condition: operation.condition }),
             };

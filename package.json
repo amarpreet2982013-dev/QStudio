@@ -1,0 +1,21 @@
+{
+  "name": "qstudio",
+  "version": "0.1.0",
+  "private": true,
+  "description": "QStudio quantum programming IDE",
+  "main": "dist/app/main.js",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "start": "node -e \"const { spawn } = require('node:child_process'); const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE; const child = spawn(require('electron'), ['.'], { stdio: 'inherit', env }); child.on('exit', (code, signal) => process.exit(code ?? (signal ? 1 : 0)));\"",
+    "test:node": "node --test tests/debugger_service.test.js tests/jax_integration.test.js tests/stabilization.test.js tests/ui_debugger.test.mjs tests/ui_jax_studio.test.mjs",
+    "test:py": "python3 -m pytest tests/test_jax_bridge.py -v",
+    "test": "npm run test:node && npm run test:py",
+    "check": "node -e \"const fs = require('node:fs'); const path = require('node:path'); const { execFileSync } = require('node:child_process'); const files = []; function walk(dir) { for (const entry of fs.readdirSync(dir, { withFileTypes: true })) { const full = path.join(dir, entry.name); if (entry.isDirectory()) { if (full.includes(path.join('dist', 'renderer', 'assets')) || entry.name === '__pycache__') continue; walk(full); } else if (entry.name.endsWith('.js') || entry.name.endsWith('.mjs')) { files.push(full); } } } walk('dist'); walk('tests'); for (const f of files) execFileSync(process.execPath, ['--check', f], { stdio: 'inherit' }); execFileSync('python3', ['-m', 'py_compile', 'dist/backend/python/qstudio_bridge.py', 'dist/backend/python/jax_quantum.py', 'tests/test_jax_bridge.py'], { stdio: 'inherit' }); console.log('Checked ' + files.length + ' JS/MJS files and 3 Python files.');\""
+  },
+  "devDependencies": {
+    "electron": "^34.5.8"
+  }
+}

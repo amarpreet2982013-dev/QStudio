@@ -4,6 +4,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 };
 Object.defineProperty(exports, "__esModule", { value: true });
 const electron_1 = require("electron");
+const node_net_1 = __importDefault(require("node:net"));
 const node_path_1 = __importDefault(require("node:path"));
 const AIService_1 = require("../ai/AIService");
 const OpenAICompatibleProvider_1 = require("../ai/OpenAICompatibleProvider");
@@ -152,6 +153,24 @@ async function simulateNativeCircuit(circuit, shots, seed) {
 function validateSender(event) {
     (0, ipcSecurity_1.validateIpcSender)(event, getSecurityOptions());
 }
+function isDevServerReachable(host = "127.0.0.1", port = 5173, timeoutMs = 150) {
+    return new Promise((resolve) => {
+        const socket = node_net_1.default.createConnection({ host, port });
+        let settled = false;
+        const finish = (reachable) => {
+            if (settled) {
+                return;
+            }
+            settled = true;
+            socket.destroy();
+            resolve(reachable);
+        };
+        socket.setTimeout(timeoutMs);
+        socket.once("connect", () => finish(true));
+        socket.once("timeout", () => finish(false));
+        socket.once("error", () => finish(false));
+    });
+}
 async function createWindow() {
     // Enforce Content Security Policy via HTTP / load session headers
     electron_1.session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
@@ -221,7 +240,7 @@ async function createWindow() {
         }
         await windowRef.loadURL(process.env.VITE_DEV_SERVER_URL);
     }
-    else if (isDev) {
+    else if (isDev && (await isDevServerReachable("127.0.0.1", 5173))) {
         try {
             await windowRef.loadURL("http://127.0.0.1:5173");
         }

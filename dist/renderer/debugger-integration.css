@@ -73,6 +73,8 @@
 .debugger-breakpoints,
 .debugger-state-inspector,
 .debugger-state-columns > section,
+.debugger-dynamic-grid > section,
+.debugger-history,
 .debugger-measurements {
   padding: 10px;
   border: 1px solid #30363d;
@@ -185,4 +187,26 @@
 .circuit-svg .gate-group.qstudio-debug-current-operation > circle,
 .circuit-svg .gate-group.qstudio-debug-current-operation > g {
   filter: drop-shadow(0 0 4px #58a6ff);
+}
+
+.debugger-dynamic-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.debugger-classical-bits,
+.debugger-history-list {
+  margin: 6px 0 0;
+  padding-left: 16px;
+}
+
+.debugger-classical-bits li,
+.debugger-history-list li {
+  margin-bottom: 3px;
+}
+
+.debugger-last-measurement {
+  margin-top: 6px;
 }

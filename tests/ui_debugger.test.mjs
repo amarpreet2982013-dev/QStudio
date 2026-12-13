@@ -396,3 +396,66 @@ test("Debugger panel controls and Monaco gutter markers call the engine and sync
     globalThis.window = originalWindow;
   }
 });
+
+test("Debugger panel renders measurement outcome, classical registers, and execution history", async () => {
+  const originalDocument = globalThis.document;
+  const originalWindow = globalThis.window;
+  const container = new FakeElement();
+  globalThis.document = {
+    createElement: () => new FakeElement(),
+    querySelectorAll: () => [],
+    querySelector: () => null,
+  };
+  globalThis.window = { monaco: { Range: class {} } };
+
+  try {
+    const api = {
+      async create() {
+        return {
+          sessionId: "dyn-1",
+          totalSteps: 2,
+          qubits: 1,
+          sourceMappings: [],
+          snapshot: {
+            programCounter: 1,
+            status: "paused",
+            currentInstruction: { opcode: "x", targets: [0], controls: [], condition: { bits: [0], equals: "1" } },
+            currentLocation: { kind: "instruction", operationIndex: 1 },
+            classicalBits: [1],
+            lastMeasurement: { operationIndex: 0, qubit: 0, classicalBit: 0, value: 1 },
+            executionHistory: [
+              { step: 1, operationIndex: 0, opcode: "measure", targets: [0], controls: [], classicalTarget: 0, outcome: 1, skipped: false },
+            ],
+            state: {
+              executionMode: "dynamic",
+              registers: [{ qubit: 0 }],
+              amplitudes: [{ basis: "1", real: 1, imag: 0, probability: 1 }],
+              probabilities: { "1": 1 },
+              measurementRecords: [{ shot: 0, measurements: [{ operationIndex: 0, qubit: 0, classicalBit: 0, value: 1 }], classicalBits: [1] }],
+            },
+          },
+        };
+      },
+      async action() {
+        throw new Error("Unexpected action");
+      },
+    };
+    const mounted = mountDebuggerPanel({
+      container,
+      api,
+      editor: null,
+      model: { getValue: () => "", getLanguageId: () => "openqasm3" },
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    const html = container.children[0].innerHTML;
+    assert.match(html, /q\[0\] → c\[0\] = 1/);
+    assert.match(html, /c\[0\]<\/code> <span>1<\/span>/);
+    assert.match(html, /Execution history/);
+    assert.match(html, /outcome = 1/);
+    assert.match(html, /if c\[0\] == 1/);
+    mounted.dispose();
+  } finally {
+    globalThis.document = originalDocument;
+    globalThis.window = originalWindow;
+  }
+});

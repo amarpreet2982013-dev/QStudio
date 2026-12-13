@@ -162,7 +162,7 @@ unknown q[0];`);
 
     const oq3 = new OpenQasm3Parser().parse(`OPENQASM 3.0;
 qubit[2] q;
-for int i in [0:1] { h q[i]; }`);
+while (true) { h q[0]; }`);
     assert.ok(oq3.diagnostics.some((d) => d.message.includes("Unexpected")));
     assert.ok(oq3.diagnostics.some((d) => d.line === 3));
 });
@@ -449,12 +449,23 @@ test("QuantumDebugger loading another program clears history and breakpoints", a
     assert.equal(loaded.state.probabilities["0"], 1);
 });
 
-test("QuantumDebugger continues to reject dynamic-circuit trajectories", () => {
-    assert.throws(() => new QuantumDebugger({
+test("QuantumDebugger steps dynamic-circuit trajectories with classical targets and deterministic replay", async () => {
+    const dbg = new QuantumDebugger({
         qubits: 1,
         classicalBits: 1,
-        operations: [{ opcode: "measure", targets: [0], controls: [], classicalTarget: 0 }],
-    }), /does not yet support dynamic-circuit trajectories/);
+        operations: [
+            { opcode: "h", targets: [0], controls: [] },
+            { opcode: "measure", targets: [0], controls: [], classicalTarget: 0 },
+        ],
+    }, undefined, { replaySeed: 7 });
+    await dbg.stepForward();
+    const afterMeasure = await dbg.stepForward();
+    const outcome = afterMeasure.lastMeasurement.value;
+    assert.deepEqual(afterMeasure.classicalBits, [outcome]);
+    assert.ok(Math.abs(afterMeasure.state.probabilities[String(outcome)] - 1) < 1e-12);
+    await dbg.stepBack();
+    const replayed = await dbg.stepForward();
+    assert.equal(replayed.lastMeasurement.value, outcome);
 });
 
 test("OpenAI-compatible provider handles mock success, consent, timeout, and malformed responses", async () => {

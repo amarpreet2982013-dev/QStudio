@@ -5,7 +5,7 @@
 
 **QStudio** is a quantum programming IDE for writing and exploring quantum programs, visualizing circuits, and simulating quantum algorithms. Its architecture combines an Electron desktop shell, a React-based renderer, JavaScript compiler and simulation modules, and a Python bridge whose primary differentiable simulation engine is built with JAX.
 
-> **Repository note:** This checkout contains compiled application bundles, not the original frontend source tree. There is no `package.json` or frontend build configuration here, so the UI can be previewed as static files but cannot be rebuilt or packaged as a desktop app from this checkout.
+> **Repository note:** This checkout contains compiled application bundles under `dist/` rather than the original frontend TypeScript/React source tree. A root `package.json` is provided to launch the Electron desktop app, run syntax checks, and execute the Node.js and Python test suites.
 
 ## ✨ Features
 
@@ -16,6 +16,40 @@
 - **Mid-circuit operations:** JAX trajectory simulation supports projective measurement and reset.
 - **Framework integrations:** Python bridge adapters for Google Cirq and qsim, OpenFermion, and Qualtran.
 - **Desktop integration:** bundled Electron main/preload modules with a context-isolated renderer bridge.
+
+## Screenshots
+
+The screenshots below are captures of the running QStudio renderer with the bundled application. They show features that are present in the current implementation; the native simulator and debugger screenshots reflect local state-vector execution, not physical quantum hardware.
+
+### Welcome and project overview
+
+[![QStudio welcome screen](docs/screenshots/qstudio-welcome.png)](docs/screenshots/qstudio-welcome.png)
+
+**Welcome screen —** The IDE overview, quick-start actions, environment status, and a ready-to-run Bell circuit.
+
+### Quantum code editor and circuit visualization
+
+[![QStudio editor and circuit](docs/screenshots/qstudio-editor-circuit.png)](docs/screenshots/qstudio-editor-circuit.png)
+
+**Editor and circuit —** An OpenQASM 3.0 Bell-state program alongside the compiled H/CNOT quantum circuit diagram.
+
+### State-vector simulator
+
+[![QStudio simulator output](docs/screenshots/qstudio-simulator-output.png)](docs/screenshots/qstudio-simulator-output.png)
+
+**Native simulator output —** A local native state-vector run with execution metadata, shots, and measurement output.
+
+### Quantum debugger
+
+[![QStudio quantum debugger](docs/screenshots/qstudio-debugger.png)](docs/screenshots/qstudio-debugger.png)
+
+**Quantum debugger —** A compiled Silq H-gate program with step debugging controls, the current operation, and state probabilities. Dynamic-circuit trajectories are explicitly identified as unsupported in the debugger.
+
+### 3D quantum state exploration
+
+[![QStudio 3D state explorer](docs/screenshots/qstudio-3d-state-explorer.png)](docs/screenshots/qstudio-3d-state-explorer.png)
+
+**State explorer —** Bloch-sphere and reduced-state information calculated from a two-qubit Bell-state simulation.
 
 ## 🧰 Technology stack
 
@@ -29,7 +63,7 @@
 | Optional quantum ecosystem | Cirq, qsimcirq, OpenFermion, Qualtran | Supplies additional circuit simulation, export, chemistry, and resource-estimation integrations when installed. |
 | Verification | Node.js test runner and pytest | Exercises the JavaScript integration/UI and Python bridge. |
 
-The UI and Electron files in this repository are compiled bundles. The React and Electron stack describes how the application is structured; it does not mean the original React source or a complete Electron packaging/build setup is included here.
+The UI and Electron files in this repository are compiled bundles. The React and Electron stack describes how the application is structured; it does not mean the original React source or a frontend bundler configuration is included here.
 
 ## 🏗️ How the application fits together
 
@@ -99,6 +133,7 @@ QStudio/
 ├── docs/
 │   └── JAX_INTEGRATION.md    # JAX commands, modes, and limitations
 ├── tests/                     # JavaScript and Python tests
+├── package.json               # Electron launch, check, and test scripts
 ├── requirements.txt           # Python bridge dependencies
 ├── LICENSE
 └── NOTICE
@@ -106,17 +141,18 @@ QStudio/
 
 ## 🚀 Quick start
 
-### 1. Preview the bundled interface
+### Prerequisites
 
-Requires Python 3; no frontend package installation is needed for this static preview:
+- **Node.js** `>= 20.0.0` and **npm**
+- **Python 3** with `pytest` and the dependencies in `requirements.txt`
+
+### 1. Install dependencies
+
+Install Node.js dependencies (Electron) if `node_modules/` is not already present:
 
 ```bash
-python3 -m http.server 5173 --directory dist/renderer
+npm install
 ```
-
-Open [http://localhost:5173](http://localhost:5173). This serves the renderer as static files. Features that depend on Electron IPC or native desktop access are not available in a browser-only preview.
-
-### 2. Install Python bridge dependencies
 
 Use a Python environment for the bridge and install its dependencies:
 
@@ -125,6 +161,22 @@ python3 -m pip install -r requirements.txt
 ```
 
 The requirements include JAX, NumPy, and SciPy, plus Cirq, qsimcirq, OpenFermion, and Qualtran. JAX uses the available backend; CPU is the typical default, while GPU or TPU use depends on the installed JAX build and hardware.
+
+### 2. Launch the Electron desktop app
+
+```bash
+npm start
+```
+
+### 3. Preview the bundled interface (static fallback)
+
+Requires Python 3; serves only the static renderer without Electron IPC or the Python bridge:
+
+```bash
+python3 -m http.server 5173 --directory dist/renderer
+```
+
+Open [http://localhost:5173](http://localhost:5173). This serves the renderer as static files. Features that depend on Electron IPC or native desktop access are not available in a browser-only preview.
 
 ## ⚛️ Use the Python quantum bridge
 
@@ -147,21 +199,23 @@ Available bridge commands include `probe`, `jax:probe`, `jax:simulate`, `jax:gra
 
 For execution modes, request payloads, and differentiation constraints, see [docs/JAX_INTEGRATION.md](docs/JAX_INTEGRATION.md).
 
-## 🧪 Run tests
+## 🧪 Run tests and checks
 
-With Node.js, Python, the Python bridge dependencies, and pytest installed, run the JavaScript integration and UI tests:
-
-```bash
-node --test tests/jax_integration.test.js tests/ui_jax_studio.test.mjs
-```
-
-With the Python bridge dependencies and pytest installed, run:
+Run all Node.js and Python tests:
 
 ```bash
-python3 -m pytest tests/test_jax_bridge.py -v
+npm test
 ```
 
-The JavaScript integration tests also call into the Python bridge, so they require a working Python/JAX environment. The repository does not include npm scripts or a frontend build command.
+Run individual suites or syntax/validation checks:
+
+```bash
+npm run test:node   # Node.js integration, debugger, and UI tests
+npm run test:py     # Python JAX bridge tests (pytest)
+npm run check       # Syntax checks for JS/MJS and Python files
+```
+
+The JavaScript integration tests also call into the Python bridge, so they require a working Python/JAX environment.
 
 ## 📄 License
 

@@ -129,7 +129,41 @@ function instructionDescription(instruction) {
     return "No instruction selected";
   const targetText = (instruction.targets ?? []).map((qubit) => `q[${qubit}]`).join(", ");
   const controlText = (instruction.controls ?? []).map((qubit) => `q[${qubit}]`).join(", ");
-  return `${instruction.opcode.toUpperCase()}${targetText ? ` · targets ${targetText}` : ""}${controlText ? ` · controls ${controlText}` : ""}`;
+  const classicalText = Number.isInteger(instruction.classicalTarget) ? ` → c[${instruction.classicalTarget}]` : "";
+  const conditionText = instruction.condition
+    ? ` · if c[${instruction.condition.bits.join(",")}] == ${instruction.condition.equals}`
+    : "";
+  return `${instruction.opcode.toUpperCase()}${targetText ? ` · targets ${targetText}` : ""}${controlText ? ` · controls ${controlText}` : ""}${classicalText}${conditionText}`;
+}
+
+function renderClassicalRegisters(snapshot) {
+  const classicalBits = snapshot?.classicalBits ?? snapshot?.state?.classicalBits ?? [];
+  if (!Array.isArray(classicalBits) || classicalBits.length === 0)
+    return `<p class="debugger-muted">No classical bits allocated.</p>`;
+  return `<ul class="debugger-classical-bits">${classicalBits.map((value, index) => `<li><code>c[${index}]</code> <span>${value === null || value === undefined ? "unset" : escapeHtml(value)}</span></li>`).join("")}</ul>`;
+}
+
+function renderLastMeasurement(snapshot) {
+  const last = snapshot?.lastMeasurement;
+  if (!last)
+    return `<p class="debugger-muted">No measurement executed yet.</p>`;
+  const targetLabel = Number.isInteger(last.classicalBit) ? ` → c[${last.classicalBit}]` : " (bare)";
+  return `<div class="debugger-last-measurement"><code>q[${escapeHtml(last.qubit)}]${escapeHtml(targetLabel)} = ${escapeHtml(last.value)}</code> <small>(op ${escapeHtml(last.operationIndex + 1)})</small></div>`;
+}
+
+function renderExecutionHistory(snapshot) {
+  const history = snapshot?.executionHistory;
+  if (!Array.isArray(history) || history.length === 0)
+    return `<p class="debugger-muted">No instructions executed yet.</p>`;
+  return `<ol class="debugger-history-list">${history.slice(-24).map((entry) => {
+    const label = instructionDescription(entry);
+    const outcome = entry.skipped
+      ? "skipped (condition not met)"
+      : entry.outcome !== null && entry.outcome !== undefined
+        ? `outcome = ${entry.outcome}`
+        : "applied";
+    return `<li><strong>#${escapeHtml(entry.step)}</strong> <code>${escapeHtml(label)}</code> <small>${escapeHtml(outcome)}</small></li>`;
+  }).join("")}</ol>`;
 }
 
 function boundedRows(values, limit = 48) {
@@ -147,6 +181,10 @@ function renderState(snapshot) {
     : `<p class="debugger-muted">No per-shot measurement records are available at this step.</p>`;
   return `
     <div class="debugger-state-summary">${state.registers?.length ?? snapshot.qubits ?? "?"} qubits · ${state.executionMode ?? "unitary"} state</div>
+    <div class="debugger-dynamic-grid">
+      <section class="debugger-last-outcome"><h4>Measurement outcome</h4>${renderLastMeasurement(snapshot)}</section>
+      <section class="debugger-classical-register"><h4>Classical registers</h4>${renderClassicalRegisters(snapshot)}</section>
+    </div>
     <div class="debugger-state-columns">
       <section><h4>Amplitudes${amplitudes.length ? ` (${amplitudes.length}${state.amplitudes?.length > amplitudes.length ? ` of ${state.amplitudes.length}` : ""})` : ""}</h4>
         ${amplitudes.length ? `<ol>${amplitudes.map((row) => `<li><code>|${escapeHtml(row.basis)}⟩</code> ${Number(row.real).toFixed(5)} ${Number(row.imag) < 0 ? "−" : "+"} ${Math.abs(Number(row.imag)).toFixed(5)}i <small>p=${Number(row.probability).toFixed(5)}</small></li>`).join("")}</ol>` : `<p class="debugger-muted">No non-zero amplitudes.</p>`}
@@ -155,6 +193,7 @@ function renderState(snapshot) {
         ${probabilities.length ? `<ol>${probabilities.map((row) => `<li><code>|${escapeHtml(row.basis)}⟩</code> <span>${(row.probability * 100).toFixed(3)}%</span></li>`).join("")}</ol>` : `<p class="debugger-muted">No basis probabilities.</p>`}
       </section>
     </div>
+    <section class="debugger-history"><h4>Execution history</h4>${renderExecutionHistory(snapshot)}</section>
     <section class="debugger-measurements"><h4>Measurement results</h4>${measurements}</section>`;
 }
 
@@ -302,8 +341,8 @@ export function mountDebuggerPanel({ container, api, editor, model }) {
         <ul>${breakpointEntries || `<li class="debugger-muted">No breakpoints</li>`}</ul>
       </section>
       ${data.error ? `<div class="debugger-error" role="alert">${escapeHtml(data.error)}</div>` : ""}
-      ${status === "error" || status === "stopped" || status === "idle" && snapshot?.programCounter === 0
-        ? `<div class="debugger-notice">${status === "error" ? "Execution failed. Reset or load another program to start again." : status === "stopped" ? "Execution stopped; the current snapshot is retained for inspection." : "Measurement and dynamic-circuit trajectory debugging are unsupported. Measurements and conditional operations cannot be stepped."}</div>`
+      ${status === "error" || status === "stopped"
+        ? `<div class="debugger-notice">${status === "error" ? "Execution failed. Reset or load another program to start again." : "Execution stopped; the current snapshot is retained for inspection."}</div>`
         : ""}
       <section class="debugger-state-inspector"><h3>State Inspector</h3>${renderState(snapshot)}</section>`;
 
@@ -340,8 +379,8 @@ export function mountDebuggerPanel({ container, api, editor, model }) {
 
   function renderInitialError(error) {
     const message = error instanceof Error ? error.message : String(error);
-    const notice = /dynamic-circuit trajectories/i.test(message)
-      ? "Measurement and dynamic-circuit trajectory debugging are unsupported. This session was not started."
+    const notice = /unsupported|conditional|classical/i.test(message)
+      ? "This program uses a dynamic instruction or construct that is not supported by the step debugger."
       : "This program could not be compiled into a debugger session.";
     root.innerHTML = `<div class="debugger-error" role="alert">${escapeHtml(message)}</div><div class="debugger-notice">${notice}</div>`;
   }

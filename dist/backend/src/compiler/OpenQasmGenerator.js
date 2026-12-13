@@ -27,7 +27,10 @@ class OpenQasmGenerator {
             statement = `${operation.opcode} ${pair.map(q).join(", ")};`;
         }
         else {
-            statement = `${operation.opcode} ${operation.targets.map(q).join(", ")};`;
+            const paramText = Array.isArray(operation.params) && operation.params.length > 0
+                ? `(${operation.params.join(", ")})`
+                : "";
+            statement = `${operation.opcode}${paramText} ${operation.targets.map(q).join(", ")};`;
         }
         if (!operation.condition)
             return statement;
