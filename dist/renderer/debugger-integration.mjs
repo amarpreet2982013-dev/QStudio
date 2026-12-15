@@ -1,3 +1,11 @@
+import {
+  amplitudesFromSnapshot,
+  analyzePureState,
+  entanglementEpsilon,
+  reducedDensityMatrix,
+  vonNeumannEntropy,
+} from "./entanglement-math.mjs";
+
 const VALID_STATES = new Set(["idle", "running", "paused", "completed", "stopped", "error"]);
 const NON_RUNNING_STATES = new Set(["idle", "paused", "completed", "stopped", "error"]);
 
@@ -197,6 +205,165 @@ function renderState(snapshot) {
     <section class="debugger-measurements"><h4>Measurement results</h4>${measurements}</section>`;
 }
 
+function complexText(value) {
+  const real = Math.abs(value.real) < 1e-12 ? 0 : value.real;
+  const imag = Math.abs(value.imag) < 1e-12 ? 0 : value.imag;
+  return `${real.toFixed(3)}${imag < 0 ? " − " : " + "}${Math.abs(imag).toFixed(3)}i`;
+}
+
+function renderDensityMatrix(matrix, subsystem) {
+  const basisLabels = Array.from({ length: matrix.length }, (_, basis) =>
+    `|${basis.toString(2).padStart(subsystem.length, "0")}⟩`);
+  return `<div class="entanglement-density-scroll"><table class="entanglement-density-matrix" aria-label="Reduced density matrix for ${subsystem.map(qubitLabel).join(", ")}"><thead><tr><th></th>${basisLabels.map((label) => `<th>${label}</th>`).join("")}</tr></thead><tbody>${matrix.map((row, rowIndex) =>
+    `<tr><th>${basisLabels[rowIndex]}</th>${row.map((value) => `<td>${complexText(value)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+}
+
+function qubitLabel(qubit) {
+  return `q[${qubit}]`;
+}
+
+function stateSignature(state, qubits) {
+  return `${qubits}:${state.executionMode ?? ""}:${JSON.stringify(
+    state.amplitudes.map(({ real, imag }) => [real, imag]),
+  )}`;
+}
+
+function renderEntanglementMap({
+  snapshot,
+  qubits,
+  totalSteps,
+  selectedQubits,
+  view,
+  analysisCache,
+}) {
+  const state = snapshot?.state;
+  let amplitudes = null;
+  let analysis = null;
+  let analysisError = null;
+  if (state?.stateVectorAvailable) {
+    try {
+      amplitudes = amplitudesFromSnapshot(state, qubits);
+      if (amplitudes) {
+        const signature = stateSignature(state, qubits);
+        if (analysisCache.signature !== signature) {
+          analysisCache.signature = signature;
+          analysisCache.analysis = null;
+          analysisCache.error = null;
+          try {
+            analysisCache.analysis = analyzePureState(amplitudes, qubits);
+          } catch (error) {
+            analysisCache.error = error instanceof Error ? error.message : String(error);
+          }
+        }
+        analysis = analysisCache.analysis;
+        analysisError = analysisCache.error;
+      }
+    } catch (error) {
+      analysisError = error instanceof Error ? error.message : String(error);
+    }
+  }
+
+  const selected = [...selectedQubits].filter((qubit) => qubit < qubits).sort((a, b) => a - b);
+  const selectedSet = new Set(selected);
+  const complement = Array.from({ length: qubits }, (_, qubit) => qubit)
+    .filter((qubit) => !selectedSet.has(qubit));
+  const nodePositions = Array.from({ length: qubits }, (_, qubit) => {
+    const angle = -Math.PI / 2 + (2 * Math.PI * qubit) / qubits;
+    return { qubit, x: 320 + 235 * Math.cos(angle), y: 160 + 108 * Math.sin(angle) };
+  });
+  const positions = new Map(nodePositions.map((node) => [node.qubit, node]));
+  const epsilon = entanglementEpsilon();
+  const edges = analysis?.pairwiseNegativities.filter((pair) => pair.negativity > epsilon) ?? [];
+  const links = edges.map(({ first, second, negativity }) => {
+    const start = positions.get(first);
+    const end = positions.get(second);
+    return `<line class="entanglement-edge${selectedSet.has(first) || selectedSet.has(second) ? " selected" : ""}" x1="${start.x.toFixed(2)}" y1="${start.y.toFixed(2)}" x2="${end.x.toFixed(2)}" y2="${end.y.toFixed(2)}"><title>${qubitLabel(first)} ↔ ${qubitLabel(second)} · negativity ${negativity.toFixed(4)}</title></line>`;
+  }).join("");
+  const nodes = nodePositions.map(({ qubit, x, y }) => {
+    const entropy = analysis?.nodeEntropies[qubit];
+    const status = entropy === undefined
+      ? "unknown"
+      : entropy > epsilon ? "entangled" : "separable";
+    return `<g class="entanglement-node ${status}${selectedSet.has(qubit) ? " selected" : ""}" data-qubit="${qubit}" role="button" tabindex="0" aria-label="${qubitLabel(qubit)}, ${status === "unknown" ? "state information unavailable" : status === "entangled" ? "entangled with the complement" : "separable from the complement"}" transform="translate(${x.toFixed(2)} ${y.toFixed(2)})"><circle r="23"></circle><text y="4">${qubitLabel(qubit)}</text><title>${qubitLabel(qubit)} · ${status === "unknown" ? "unknown" : `${status} with complement; entropy ${entropy.toFixed(4)} bits`}</title></g>`;
+  }).join("");
+
+  let inspection = `<p class="entanglement-muted">Select one or more qubits to inspect the subsystem.</p>`;
+  if (selected.length > 0) {
+    const selectedNames = selected.map(qubitLabel).join(", ");
+    const complementNames = complement.length ? complement.map(qubitLabel).join(", ") : "none";
+    const executionPosition = snapshot?.programCounter ?? 0;
+    const circuitPosition = snapshot?.operation
+      ? `${instructionDescription(snapshot.operation)} just executed`
+      : snapshot?.currentInstruction
+        ? `${instructionDescription(snapshot.currentInstruction)} next`
+        : "Circuit complete";
+    let reduction = `<p class="entanglement-muted">Reduced density matrix and entropy are unavailable without an exact state vector.</p>`;
+    if (analysisError) {
+      reduction = `<p class="entanglement-error" role="alert">Entanglement analysis unavailable: ${escapeHtml(analysisError)}</p>`;
+    } else if (amplitudes && selected.length <= 6) {
+      const density = reducedDensityMatrix(amplitudes, qubits, selected);
+      const entropy = vonNeumannEntropy(density);
+      const label = state.executionMode === "dynamic"
+        ? "Exact for this debugger trajectory; not an ensemble result."
+        : "Exact pure-state entanglement entropy (numerical precision limited).";
+      reduction = `
+        <div class="entanglement-metric"><span>Bipartition entropy S(A) = S(B)</span><strong>${entropy.toFixed(6)} bits</strong></div>
+        <p class="entanglement-method">${label}</p>
+        ${renderDensityMatrix(density, selected)}`;
+    } else if (amplitudes) {
+      reduction = `<p class="entanglement-muted">Reduced matrices are currently limited to subsystems of six qubits or fewer.</p>`;
+    }
+    const pairs = analysis
+      ? analysis.pairwiseNegativities.filter(({ first, second }) => selectedSet.has(first) || selectedSet.has(second))
+      : [];
+    const pairwise = analysis
+      ? `<ul class="entanglement-pair-list">${pairs.map(({ first, second, negativity }) =>
+        `<li>${qubitLabel(first)} ↔ ${qubitLabel(second)}: ${negativity > epsilon ? `entangled (negativity ${negativity.toFixed(6)})` : "no pairwise entanglement detected"}</li>`).join("") || "<li>No pairs in this register.</li>"}</ul>`
+      : `<p class="entanglement-muted">Pairwise entanglement is unavailable without an exact state vector.</p>`;
+    inspection = `
+      <div class="entanglement-inspection-meta">
+        <p><strong>Selected subsystem:</strong> ${escapeHtml(selectedNames)}</p>
+        <p><strong>Complement:</strong> ${escapeHtml(complementNames)}</p>
+        <p><strong>Simulation:</strong> step ${executionPosition} / ${totalSteps} · ${escapeHtml(circuitPosition)}</p>
+        <p><strong>Result:</strong> ${amplitudes ? state.executionMode === "dynamic" ? "Exact single-trajectory state" : "Exact state vector" : "Unavailable"}</p>
+      </div>
+      ${reduction}
+      <h5>Pairwise entanglement (two-qubit negativity)</h5>
+      <p class="entanglement-method">Edges are shown only for positive two-qubit negativity. Correlations alone do not create an edge; multipartite entanglement can exist without pairwise edges.</p>
+      ${pairwise}`;
+  }
+
+  const informationStatus = analysis
+    ? state.executionMode === "dynamic"
+      ? "Exact debugger trajectory (not a mixed-state ensemble)"
+      : "Exact pure state"
+    : analysisError
+      ? `Unavailable · ${analysisError}`
+      : "Unknown · exact state vector unavailable";
+  return `
+    <section class="entanglement-map-panel" aria-label="Quantum entanglement map">
+      <div class="entanglement-header">
+        <div><h3>Entanglement Map</h3><span class="entanglement-state-label">${escapeHtml(informationStatus)}</span></div>
+        <div class="entanglement-view-controls">
+          <button type="button" data-entanglement-action="zoomIn" aria-label="Zoom in">+</button>
+          <button type="button" data-entanglement-action="zoomOut" aria-label="Zoom out">−</button>
+          <button type="button" data-entanglement-action="resetView">Reset view</button>
+        </div>
+      </div>
+      <div class="entanglement-legend">
+        <span class="separable">Separable from complement</span><span class="entangled">Entangled with complement</span><span class="unknown">Unknown</span><span class="edge-key">Pairwise entanglement edge</span>
+      </div>
+      <svg class="entanglement-graph" viewBox="0 0 640 320" role="img" aria-label="Interactive graph of qubit entanglement">
+        <g class="entanglement-viewport" transform="translate(${view.x} ${view.y}) scale(${view.scale})">${links}${nodes}</g>
+      </svg>
+      <div class="entanglement-qubit-selector" aria-label="Select qubits">
+        ${nodePositions.map(({ qubit }) =>
+          `<label><input type="checkbox" data-qubit-toggle="${qubit}" ${selectedSet.has(qubit) ? "checked" : ""} ${!selectedSet.has(qubit) && selected.length >= 6 ? "disabled" : ""}><span>${qubitLabel(qubit)}</span></label>`).join("")}
+      </div>
+      <div class="entanglement-inspection"><h4>Subsystem inspection</h4>${inspection}</div>
+    </section>`;
+}
+
 export function mountDebuggerPanel({ container, api, editor, model }) {
   const root = document.createElement("div");
   root.className = "qstudio-debugger-root";
@@ -214,6 +381,9 @@ export function mountDebuggerPanel({ container, api, editor, model }) {
   let languageId = model?.getLanguageId() ?? "";
   let initializing = false;
   let disposed = false;
+  const selectedQubits = new Set([0]);
+  const graphView = { scale: 1, x: 0, y: 0 };
+  const entanglementCache = { signature: null, analysis: null, error: null };
   const lineToOperation = new Map();
   const onChange = (data) => {
     currentSnapshot = data.snapshot;
@@ -331,6 +501,14 @@ export function mountDebuggerPanel({ container, api, editor, model }) {
         <input id="qstudio-debugger-timeline" type="range" min="0" max="${metadata?.totalSteps ?? 0}" value="${snapshot?.programCounter ?? 0}" ${controls.timeline ? "" : "disabled"} aria-label="Debugger timeline" />
         <div class="debugger-timeline-labels"><span>0 · Initial state</span><span>${metadata?.totalSteps ?? 0} · Complete</span></div>
       </section>
+      ${renderEntanglementMap({
+        snapshot,
+        qubits: metadata?.qubits ?? snapshot?.state?.registers?.length ?? 0,
+        totalSteps: metadata?.totalSteps ?? 0,
+        selectedQubits,
+        view: graphView,
+        analysisCache: entanglementCache,
+      })}
       <section class="debugger-breakpoints">
         <div class="debugger-breakpoint-controls">
           <label for="qstudio-breakpoint-index">Instruction breakpoint</label>
@@ -364,6 +542,99 @@ export function mountDebuggerPanel({ container, api, editor, model }) {
         render({ snapshot: currentSnapshot, error: error instanceof Error ? error.message : String(error) });
       });
     });
+
+    const renderSelection = () => render({ snapshot: currentSnapshot });
+    const toggleQubit = (qubit) => {
+      if (selectedQubits.has(qubit)) {
+        selectedQubits.delete(qubit);
+      } else if (selectedQubits.size < 6) {
+        selectedQubits.add(qubit);
+      }
+      renderSelection();
+    };
+    root.querySelectorAll("[data-qubit-toggle]").forEach((input) => {
+      input.addEventListener("change", () => toggleQubit(Number(input.dataset.qubitToggle)));
+    });
+    root.querySelectorAll(".entanglement-node").forEach((node) => {
+      node.addEventListener("click", () => {
+        if (dragMoved) {
+          dragMoved = false;
+          return;
+        }
+        toggleQubit(Number(node.dataset.qubit));
+      });
+      node.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          toggleQubit(Number(node.dataset.qubit));
+        }
+      });
+    });
+    root.querySelectorAll("[data-entanglement-action]").forEach((button) => {
+      button.addEventListener("click", () => {
+        switch (button.dataset.entanglementAction) {
+          case "zoomIn":
+            graphView.scale = Math.min(2.8, graphView.scale * 1.2);
+            break;
+          case "zoomOut":
+            graphView.scale = Math.max(0.65, graphView.scale / 1.2);
+            break;
+          case "resetView":
+            graphView.scale = 1;
+            graphView.x = 0;
+            graphView.y = 0;
+            break;
+        }
+        root.querySelector(".entanglement-viewport")?.setAttribute(
+          "transform",
+          `translate(${graphView.x} ${graphView.y}) scale(${graphView.scale})`,
+        );
+      });
+    });
+    const graph = root.querySelector(".entanglement-graph");
+    let dragStart = null;
+    let dragMoved = false;
+    graph?.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0)
+        return;
+      dragStart = { x: event.clientX, y: event.clientY, viewX: graphView.x, viewY: graphView.y };
+      dragMoved = false;
+      graph.setPointerCapture?.(event.pointerId);
+    });
+    graph?.addEventListener("pointermove", (event) => {
+      if (!dragStart)
+        return;
+      const bounds = graph.getBoundingClientRect();
+      const scaleX = 640 / Math.max(1, bounds.width);
+      const scaleY = 320 / Math.max(1, bounds.height);
+      const deltaX = (event.clientX - dragStart.x) * scaleX / graphView.scale;
+      const deltaY = (event.clientY - dragStart.y) * scaleY / graphView.scale;
+      dragMoved ||= Math.abs(deltaX) + Math.abs(deltaY) > 2;
+      graphView.x = dragStart.viewX + deltaX;
+      graphView.y = dragStart.viewY + deltaY;
+      root.querySelector(".entanglement-viewport")?.setAttribute(
+        "transform",
+        `translate(${graphView.x} ${graphView.y}) scale(${graphView.scale})`,
+      );
+    });
+    const finishDrag = () => { dragStart = null; };
+    graph?.addEventListener("pointerup", () => {
+      finishDrag();
+      if (dragMoved)
+        setTimeout(() => { dragMoved = false; }, 0);
+    });
+    graph?.addEventListener("pointercancel", () => {
+      finishDrag();
+      dragMoved = false;
+    });
+    graph?.addEventListener("wheel", (event) => {
+      event.preventDefault();
+      graphView.scale = Math.max(0.65, Math.min(2.8, graphView.scale * (event.deltaY < 0 ? 1.1 : 1 / 1.1)));
+      root.querySelector(".entanglement-viewport")?.setAttribute(
+        "transform",
+        `translate(${graphView.x} ${graphView.y}) scale(${graphView.scale})`,
+      );
+    }, { passive: false });
   }
 
   async function toggleMappedBreakpoint(line) {
@@ -451,6 +722,14 @@ export function mountDebuggerPanel({ container, api, editor, model }) {
       controller.clear();
       decorationIds = editor?.deltaDecorations?.(decorationIds, []) ?? [];
       editorDecorationKey = null;
+      selectedQubits.clear();
+      selectedQubits.add(0);
+      graphView.scale = 1;
+      graphView.x = 0;
+      graphView.y = 0;
+      entanglementCache.signature = null;
+      entanglementCache.analysis = null;
+      entanglementCache.error = null;
       syncCircuit();
       initializing = false;
       await initialize();
@@ -463,6 +742,9 @@ export function mountDebuggerPanel({ container, api, editor, model }) {
       editorDecorationKey = null;
       circuitSvg = null;
       circuitDecorationKey = null;
+      entanglementCache.signature = null;
+      entanglementCache.analysis = null;
+      entanglementCache.error = null;
       syncCircuit();
       controller.clear();
     },

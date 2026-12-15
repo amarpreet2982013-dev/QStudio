@@ -210,3 +210,253 @@
 .debugger-last-measurement {
   margin-top: 6px;
 }
+
+.entanglement-map-panel,
+.entanglement-inspection {
+  padding: 12px;
+  border: 1px solid #30363d;
+  border-radius: 6px;
+  background: #10151c;
+}
+
+.entanglement-header,
+.entanglement-header > div,
+.entanglement-view-controls,
+.entanglement-legend,
+.entanglement-qubit-selector {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.entanglement-header {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.entanglement-header h3,
+.entanglement-inspection h4 {
+  margin: 0;
+  font-size: 13px;
+}
+
+.entanglement-state-label,
+.entanglement-muted,
+.entanglement-method {
+  color: #8b949e;
+  font-size: 11px;
+}
+
+.entanglement-view-controls button {
+  min-width: 29px;
+  padding: 4px 8px;
+  border: 1px solid #30363d;
+  border-radius: 4px;
+  background: #21262d;
+  color: inherit;
+  cursor: pointer;
+}
+
+.entanglement-legend {
+  flex-wrap: wrap;
+  margin: 10px 0 4px;
+  color: #c9d1d9;
+  font-size: 10px;
+}
+
+.entanglement-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.entanglement-legend span::before {
+  width: 9px;
+  height: 9px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  content: "";
+}
+
+.entanglement-legend .separable { color: #3fb950; }
+.entanglement-legend .entangled { color: #bc8cff; }
+.entanglement-legend .unknown { color: #8b949e; }
+.entanglement-legend .edge-key::before {
+  width: 15px;
+  height: 2px;
+  border: 0;
+  border-radius: 0;
+  background: #f0b429;
+}
+
+.entanglement-graph {
+  display: block;
+  width: 100%;
+  min-height: 170px;
+  max-height: 320px;
+  border: 1px solid #21262d;
+  border-radius: 5px;
+  background: radial-gradient(ellipse at center, #161d27 0, #0d1117 75%);
+  cursor: grab;
+  touch-action: none;
+}
+
+.entanglement-graph:active { cursor: grabbing; }
+.entanglement-edge {
+  stroke: #f0b429;
+  stroke-width: 3;
+  opacity: 0.75;
+}
+.entanglement-edge.selected {
+  stroke: #ffe083;
+  stroke-width: 5;
+  opacity: 1;
+}
+
+.entanglement-node {
+  cursor: pointer;
+  outline: none;
+}
+
+.entanglement-node circle {
+  stroke-width: 2;
+  transition: filter 140ms ease, stroke-width 140ms ease;
+}
+
+.entanglement-node text {
+  fill: #f0f6fc;
+  font-size: 11px;
+  font-weight: 600;
+  text-anchor: middle;
+  pointer-events: none;
+}
+
+.entanglement-node.separable circle {
+  fill: #183728;
+  stroke: #3fb950;
+}
+.entanglement-node.entangled circle {
+  fill: #322247;
+  stroke: #bc8cff;
+}
+.entanglement-node.unknown circle {
+  fill: #24292f;
+  stroke: #8b949e;
+  stroke-dasharray: 4 3;
+}
+.entanglement-node.selected circle,
+.entanglement-node:focus circle {
+  stroke: #f0f6fc;
+  stroke-width: 4;
+  filter: drop-shadow(0 0 6px #58a6ff);
+}
+
+.entanglement-qubit-selector {
+  flex-wrap: wrap;
+  margin: 9px 0 12px;
+}
+
+.entanglement-qubit-selector label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 7px;
+  border: 1px solid #30363d;
+  border-radius: 4px;
+  background: #161b22;
+  cursor: pointer;
+}
+
+.entanglement-qubit-selector label:has(input:checked) {
+  border-color: #58a6ff;
+  background: rgba(56, 139, 253, 0.14);
+}
+
+.entanglement-qubit-selector input {
+  margin: 0;
+}
+
+.entanglement-inspection {
+  padding: 10px;
+  background: #0d1117;
+}
+
+.entanglement-inspection h4 {
+  margin-bottom: 8px;
+}
+
+.entanglement-inspection h5 {
+  margin: 12px 0 4px;
+  font-size: 11px;
+  text-transform: uppercase;
+}
+
+.entanglement-inspection-meta p {
+  margin: 4px 0;
+}
+
+.entanglement-metric {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 8px;
+  padding: 7px 9px;
+  border-left: 3px solid #58a6ff;
+  background: #161b22;
+}
+
+.entanglement-method {
+  margin: 6px 0;
+}
+
+.entanglement-density-scroll {
+  max-height: 220px;
+  overflow: auto;
+  border: 1px solid #30363d;
+  border-radius: 4px;
+}
+
+.entanglement-density-matrix {
+  border-collapse: collapse;
+  font: 10px ui-monospace, SFMono-Regular, Menlo, monospace;
+  white-space: nowrap;
+}
+
+.entanglement-density-matrix th,
+.entanglement-density-matrix td {
+  min-width: 92px;
+  padding: 3px 5px;
+  border-right: 1px solid #21262d;
+  border-bottom: 1px solid #21262d;
+  color: #c9d1d9;
+}
+
+.entanglement-density-matrix th {
+  position: sticky;
+  top: 0;
+  background: #161b22;
+  color: #8b949e;
+  font-weight: 600;
+}
+
+.entanglement-pair-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 3px 12px;
+  margin: 6px 0 0;
+  padding-left: 18px;
+  font-size: 11px;
+}
+
+.entanglement-error {
+  color: #ffa198;
+}
+
+@media (max-width: 600px) {
+  .entanglement-header > div:first-child {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .entanglement-graph { min-height: 150px; }
+}
